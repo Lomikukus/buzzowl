@@ -1,0 +1,23 @@
+# HTTPS in front of Buzzowl, used only with ./install.sh --domain <name>
+# (docker-compose.https.yml). Caddy gets and renews the certificate for
+# BUZZOWL_DOMAIN from Let's Encrypt by itself; for that the name must point at
+# this server and ports 80 and 443 must be reachable from the internet.
+{
+	# The admin API is not needed and would be one more thing listening.
+	admin off
+}
+
+{$BUZZOWL_DOMAIN} {
+	encode zstd gzip
+
+	# Caddy shares the server container's network, so the app is on loopback and
+	# sees Caddy as 127.0.0.1 - the one proxy address it trusts for the client IP.
+	reverse_proxy 127.0.0.1:8000
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+}

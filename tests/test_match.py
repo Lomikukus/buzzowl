@@ -115,20 +115,16 @@ def unauthed_client():
 # ---------------------------------------------------------------------------
 
 class TestMatchAPI:
-    def test_match_run_triggers_job(self, app_client):
-        """POST /api/match/run fires Hermes research and returns run_id."""
+    def test_match_run_matches_from_what_is_on_file(self, app_client):
+        """POST /api/match/run writes the match from stored documents — no web research."""
         pool_mock, conn_mock = _make_pool_mock(fetchrow_return=FAKE_CLIENT_ROW)
+        fire = AsyncMock(return_value={"run_id": 42, "svc_run_id": 7, "evidence_count": 9, "report_count": 2})
+        deep = AsyncMock(return_value={"run_id": 1, "svc_run_id": 2})
 
         with (
-            patch("server.db_module._pool", pool_mock),
             patch("routers.match.db_module._pool", pool_mock),
-            patch("server.db_module.create_agent_run", new_callable=AsyncMock, return_value=42),
-            patch("server.db_module.update_agent_run", new_callable=AsyncMock),
-            patch(
-                "routers.match._fire_pain_point_research",
-                new_callable=AsyncMock,
-                return_value={"run_id": 42, "svc_run_id": 7},
-            ),
+            patch("routers.agents.fire_match_from_knowledge", fire),
+            patch("routers.match._fire_pain_point_research", deep),
         ):
             resp = app_client.post(
                 "/api/match/run",
@@ -140,7 +136,52 @@ class TestMatchAPI:
         data = resp.json()
         assert data["run_id"] == 42
         assert data["status"] == "researching"
+        assert data["mode"] == "knowledge" and data["evidence_documents"] == 9
         assert data["client_name"] == "ACME GmbH"
+        deep.assert_not_awaited()               # the 100-call web research is not started
+        assert fire.await_args.kwargs["trigger_type"] == "manual"
+
+    def test_match_run_deep_researches_the_web_first_only_on_request(self, app_client):
+        pool_mock, _ = _make_pool_mock(fetchrow_return=FAKE_CLIENT_ROW)
+        fire = AsyncMock()
+        deep = AsyncMock(return_value={"run_id": 42, "svc_run_id": 7})
+
+        with (
+            patch("routers.match.db_module._pool", pool_mock),
+            patch("routers.agents.fire_match_from_knowledge", fire),
+            patch("routers.match._fire_pain_point_research", deep),
+        ):
+            resp = app_client.post(
+                "/api/match/run",
+                json={"client_name": "ACME GmbH", "deep": True},
+                headers={"Authorization": "Bearer fake"},
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["mode"] == "deep" and resp.json()["run_id"] == 42
+        deep.assert_awaited_once()
+        fire.assert_not_awaited()
+
+    def test_match_run_researches_first_when_nothing_is_on_file(self, app_client):
+        pool_mock, _ = _make_pool_mock(fetchrow_return=FAKE_CLIENT_ROW)
+        osint, research = AsyncMock(), AsyncMock()
+
+        with (
+            patch("routers.match.db_module._pool", pool_mock),
+            patch("routers.agents.fire_match_from_knowledge", AsyncMock(return_value=None)),
+            patch("routers.pipeline._trigger_osint", osint),
+            patch("routers.pipeline._trigger_research", research),
+        ):
+            resp = app_client.post(
+                "/api/match/run",
+                json={"client_name": "ACME GmbH"},
+                headers={"Authorization": "Bearer fake"},
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["mode"] == "research_first" and resp.json()["run_id"] is None
+        assert osint.call_args.args[:2] == ("ACME GmbH", 1) or osint.call_args.args[0] == "ACME GmbH"
+        research.assert_called_once()
 
     def test_match_run_client_not_found(self, app_client):
         """POST /api/match/run with unknown client returns 404."""

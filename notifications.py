@@ -16,7 +16,8 @@ to "the org" any more:
 Preferences (users.settings.telegram_prefs, all default true except auto_runs):
   runs, auto_runs, digest, reminders, signals, admin
 
-Env: TELEGRAMBOT (bot token). TELEGRAM_CHAT_ID (comma list) is now the operator/
+Bot token: Settings › Notifications (single-workspace installs; stored encrypted)
+or env TELEGRAMBOT, which wins. TELEGRAM_CHAT_ID (comma list) is now the operator/
 admin chat only. The bot receives messages via polling (default) or the webhook
 (config notifications.telegram_webhook_url). Everything degrades gracefully.
 """
@@ -36,8 +37,69 @@ logger = logging.getLogger("whisper.notifications")
 # Config
 # ---------------------------------------------------------------------------
 
+# The bot token comes from the operator's TELEGRAMBOT, or from Settings ›
+# Notifications, where the admin of a single-workspace install pastes it. The
+# pasted one is stored encrypted in that workspace's settings and cached here.
+_stored: dict = {"token": ""}
+
+
 def _token() -> str:
-    return os.environ.get("TELEGRAMBOT", "")
+    return os.environ.get("TELEGRAMBOT", "") or _stored["token"]
+
+
+def token_source() -> Optional[str]:
+    """'env' (operator's .env), 'settings' (pasted in the app) or None."""
+    if os.environ.get("TELEGRAMBOT", ""):
+        return "env"
+    return "settings" if _stored["token"] else None
+
+
+async def refresh_stored_token() -> None:
+    """Load the token saved in Settings. One bot serves the whole install, so the
+    stored token counts only while the install has exactly one workspace."""
+    token = ""
+    try:
+        db = _db()
+        orgs = await db.list_orgs() if db else []
+        if len(orgs) == 1:
+            import plans
+            settings = await db.get_org_settings(orgs[0]["id"])
+            enc = ((settings or {}).get("telegram") or {}).get("bot_token") or ""
+            token = (plans.try_decrypt_secret(enc, "the Telegram bot token") or "") if enc else ""
+    except Exception as exc:
+        logger.warning("Telegram: could not load the stored bot token: %s", exc)
+        return
+    if token != _stored["token"]:
+        _stored["token"] = token
+        _bot_info.clear()
+
+
+_BOT_TOKEN_SHAPE = None
+
+
+def looks_like_bot_token(token: str) -> bool:
+    global _BOT_TOKEN_SHAPE
+    if _BOT_TOKEN_SHAPE is None:
+        import re
+        _BOT_TOKEN_SHAPE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{30,}")
+    return bool(_BOT_TOKEN_SHAPE.fullmatch(token or ""))
+
+
+def check_bot_token(token: str) -> tuple[bool, str]:
+    """Ask Telegram who this token belongs to → (True, bot username) or (False, reason)."""
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=10)
+    except Exception:
+        return False, "Could not reach Telegram. Check the server's internet connection and try again."
+    if r.status_code in (401, 404):
+        return False, "Telegram rejected this token. Copy it again from @BotFather."
+    try:
+        result = (r.json() or {}).get("result") or {}
+    except Exception:
+        result = {}
+    if not r.ok or not result.get("username"):
+        return False, f"Telegram answered HTTP {r.status_code}."
+    return True, result["username"]
 
 def _chat_ids() -> list[str]:
     raw = os.environ.get("TELEGRAM_CHAT_ID", "")
@@ -530,18 +592,24 @@ async def _answer_from_kb(chat_id: str, text: str, u: dict) -> None:
 _poll_offset: dict = {"value": 0}
 
 
-def polling_enabled() -> bool:
+def polling_wanted() -> bool:
+    """Should the poll job exist at all? (Decided at boot, before any token may be saved.)"""
     import context
     cfg = (context.config or {}).get("notifications") or {}
-    if not _token():
-        return False
     if cfg.get("telegram_webhook_url"):
         return False                     # webhook mode set by the operator
     return bool(cfg.get("telegram_polling", True))
 
 
+def polling_enabled() -> bool:
+    return bool(_token()) and polling_wanted()
+
+
 async def poll_updates() -> int:
     """Scheduler job: fetch new updates and handle them. Returns the count."""
+    _poll_offset["ticks"] = _poll_offset.get("ticks", 0) + 1
+    if _poll_offset["ticks"] % 4 == 1:       # about once a minute
+        await refresh_stored_token()
     if not polling_enabled():
         return 0
     loop = _asyncio.get_event_loop()

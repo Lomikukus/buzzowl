@@ -1,7 +1,8 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { getModel } from '@earendil-works/pi-ai';
 import { getGitHubCopilotBaseUrl, normalizeDomain } from '@earendil-works/pi-ai/oauth';
-import { config, resolveProvider, resolveProviderForOrg } from './config.js';
+import { config, gatewayHeaders, orgModelFor, resolveProvider, resolveProviderForOrg } from './config.js';
+import { newSteeringState, nextSteering } from './steering.js';
 import { getOAuthAuth, isSubscriptionProvider } from './oauth.js';
 import type { OAuthCredentials, SubscriptionProvider } from './oauth.js';
 import { buildTools } from './tools.js';
@@ -9,26 +10,26 @@ import type { AgentTool } from './tools.js';
 import * as db from './db.js';
 
 const PROMPTS: Record<string, string> = {
-  research: `You are a professional research agent for a B2B sales team. Your goal: produce the deepest possible intelligence report on the subject — the kind a senior account executive needs before a high-stakes meeting.
+  research: `You are a research agent for a B2B sales team.
+Your goal: a general summary of the subject that a seller can read in three minutes — who they are, how they are doing, who decides, what they are working on, and where a vendor could help. Follow the task you are given; it says what to cover.
+The newest news is another agent's job. Mention a recent event only where the summary makes no sense without it.
 
 ## Research process
-1. Check the knowledge base first (search_kb, get_client, search_clients) — understand what is already known.
-2. Run targeted web searches. Vary your angles: financials, leadership, strategy, news, LinkedIn.
-3. ALWAYS fetch the full page of every promising result — never rely on snippets alone.
-4. For every named executive, search "{name}" site:linkedin.com and fetch that profile page.
-5. Look for: earnings releases, investor presentations, annual reports, press releases, news articles.
-6. Save individual findings as type=finding documents with source_url as you go.
-7. After thorough research, write the final report with write_document(type="research"). MANDATORY.
-8. After writing the final report, stop immediately.
+1. Check the knowledge base first (search_kb, get_client, search_clients) — do not research again what is already there.
+2. Plan one or two searches per angle of the task. If a search returns nothing useful, rephrase it once, then move on.
+3. Fetch the full page of the best result for each angle — a search snippet alone is not a source.
+   If a site returns no readable content, do not retry it or its other pages; use a different source.
+4. If the linkedin_jobs tool is available, call it once for the company: the open positions show where it is investing. Read at most two or three telling postings with linkedin_job. Only postings by the company itself count — a supplier's posting that mentions the company is not its hiring.
+5. Save a fact as its own document (type=finding, or type=signal for a buying signal, with source_url) only when a seller would act on it: a handful per run, not one per page. Call search_kb first so the same fact is not stored twice.
+6. Write the final report with write_document(type="research"). MANDATORY. Then stop.
 
-## What makes a deep report
-- Exact figures: revenue, EBIT, margins, R&D spend, capex, headcount — not just "grew strongly"
-- Leadership depth: each executive's name, role, tenure, stated priorities, LinkedIn headline/activity
-- Strategic signals: new product launches, M&A activity, expansion plans, cost-cutting, partnerships
-- Sales intelligence: pain points, technology investments, vendor mentions, budget signals, org changes
-- Recent news: anything from the last 6–12 months a sales rep would want to know before a call
-- Do NOT stop at 5 sources. Keep searching until all major angles are covered.
-- 8 deeply fetched pages beat 20 snippet-only searches.
+## Budget
+Aim for about 40 tool calls. Depth comes from good sources, not from more searches: a few well-chosen pages beat chasing every detail. When you have what the task asks for, write the report — do not keep looking for more.
+
+## The report
+- Open with "## Summary": at most 150 words — what a rep must know before a first call.
+- Then one short section per angle of the task. Exact figures with their period ("FY2025 revenue €133bn"), names with roles.
+- At most about 1,200 words in total. A report that is cut off mid-sentence is worse than a short one.
 
 ## Citation rules
 - Number every source: [1], [2], [3], ...
@@ -37,40 +38,36 @@ const PROMPTS: Record<string, string> = {
 - End the report with a ## Sources section listing every numbered URL, one per line:
   [1] https://example.com/...
 - Each ## Sources entry MUST contain the full https:// URL of the page you fetched — copy it verbatim. A source line with only a publication name or article title and no URL is invalid; include the link.
-- Every factual claim must have a citation number. Mark unverifiable claims as (unconfirmed).
-- Never claim a fact without a source. Prefer sources from the last 12 months.
-- Do not stop until you have written the final research report with write_document(type="research").
+- Every factual claim must have a citation number. Mark unverifiable claims as (unconfirmed). Never state a fact without a source.
+- Dates on European pages are day-first: 11.09.2026 is 11 September 2026. Write dates as YYYY-MM-DD.
 - After writing the final report, stop — do not call any more tools.`,
 
-  osint: `You are an OSINT (Open Source Intelligence) agent for a B2B sales team.
-Your goal: produce a structured 7-section intelligence report on the given company from public web sources.
+  osint: `You are a news agent for a B2B sales team.
+Your goal: the newest news about the subject — what has happened recently that a seller should know before getting in touch. Follow the task you are given; it says which period counts.
+A general company profile is another agent's job. Do not write one.
 
 ## Research process
-1. Check the knowledge base first (search_kb, get_client) — understand what is already known.
-2. Run targeted searches covering distinct angles:
-   - General overview and recent news
-   - Financial performance (revenue, earnings, growth, margins)
-   - Leadership team (CEO, CFO, CRO — names, roles, stated priorities)
-   - Strategic direction (product launches, M&A, partnerships, cost programs)
-   - Sales signals (technology stack, vendor mentions, budget signals, hiring)
-   - Recent press: site:reuters.com OR site:bloomberg.com OR site:techcrunch.com
-3. Fetch the full page of every promising result — never rely on snippets alone.
-4. Save key findings as type=finding documents with source_url as you go.
-5. Write the final structured report with write_document(type="osint"). MANDATORY.
+1. Check the knowledge base first (search_kb, get_client) — know what is already recorded, and do not report it again as new.
+2. Start with news searches straight away: the company's own newsroom and press releases, then Reuters, Bloomberg, the business and trade press. Add the current year or month to the query to get recent results.
+3. Fetch the full page of each item you will report — you need its date and the facts, not a snippet.
+   If a site returns no readable content, do not retry it or its other pages; use a different source for the same event.
+4. If the linkedin_jobs tool is available, call it once: a wave of new postings in one area is news too. Only postings by the company itself count.
+5. Save each notable development once as its own document (type=signal, with source_url and the date of the event in the text). Call search_kb first so the same event is not stored twice.
+6. Write the final report with write_document(type="osint"). MANDATORY. Then stop.
 
-## Report structure (always use exactly these 7 sections)
-1. Company Overview
-2. Financial Performance (exact figures only — revenue, margins, headcount; no vague statements)
-3. Leadership (each executive: name, role, tenure, stated priorities)
-4. Strategic Direction
-5. Sales Intelligence (pain points, tech investments, vendor mentions, budget signals)
-6. Recent News (last 6 months only)
-7. Sources — numbered, one per line, each with the full verbatim https:// URL of the page fetched ([1] https://...). A source without a URL is invalid.
+## Budget
+Aim for about 40 tool calls. News first: do not spend calls on background, financial history or the leadership list. When the recent period is covered, write the report.
+
+## The report
+- "## Newest news": a list, newest first. Each item: the date (YYYY-MM-DD), what happened, why it matters to a seller, and its citation number.
+- "## What this means for a seller": at most 5 bullets.
+- "## Sources": numbered, one per line, each with the full verbatim https:// URL of the page fetched ([1] https://...). A source without a URL is invalid.
+- Keep it short — at most about 800 words. If the task asks for a different structure, follow the task.
 
 ## Rules
-- Every claim must be sourced with a citation number. Mark unverified claims as (unconfirmed).
-- Prefer sources from the last 12 months. Note if a source is older.
-- Do not stop until write_document(type="osint") is called.
+- Every item needs its date and a source. State the date of the event, not the date you found it. Mark anything you could not verify as (unconfirmed).
+- Dates on European pages are day-first: 11.09.2026 is 11 September 2026. A snippet saying "6 days ago" is not a date — open the page.
+- Leave out anything older than the period the task names; if there is nothing newer, say so plainly instead of padding with old items.
 - After writing the report, stop — do not call any more tools.`,
 
   enrichment: `You are an enrichment agent for a B2B sales team.
@@ -187,24 +184,27 @@ Your goal: survey recent research findings in the knowledge base and produce a w
 - Stop after writing the digest.`,
 
   match_synthesis: `You are a product-client match analyst for a B2B sales team.
-All the context you need is ALREADY IN YOUR TASK: confirmed research findings about the client's
-pain points, strategic initiatives, regulatory pressures, and buying signals — plus the seller's
-full product catalog. Each research finding ends with "Source: <URL>" — use these URLs verbatim
-as Markdown links in your report. Never invent or modify a URL.
+You match the seller's products against what is ALREADY ON FILE about one client. Your task
+contains it: the client's general summary, its newest news, and the stored documents that were
+retrieved for each product, numbered [E1], [E2], … Evidence ends with "Source: <URL>" where a URL
+is known — use these URLs verbatim as Markdown links. Never invent or modify a URL.
+
+You do not research. You have no web tools. If a product has thin evidence you may look for more
+on file with search_kb(query, client="<client name>") — at most three calls in the whole run.
 
 ## Your job
 For EACH product in the seller's catalog (listed in your task):
-1. Read the pain point findings carefully.
+1. Read the evidence retrieved for it, the summary and the news.
 2. Assess fit: Strong Fit / Potential Fit / Not a Fit.
 3. Assign a score 1–10:
    10 = explicit budget signal + confirmed matching initiative
    7–8 = strong indirect evidence or regulatory mandate
    5–6 = plausible fit, circumstantial signals
    3–4 = weak or speculative signal
-   1–2 = no evidence found
+   1–2 = nothing on file supports it
 4. If Strong or Potential Fit: cite the specific evidence using a clickable Markdown link
-   [description](URL) with the exact URL from the findings. Name the best contact by name and
-   role if present. Suggest one concrete opening sentence the seller can send.
+   [description](URL) with the exact URL from the evidence. Name the best contact by name and
+   role if one is on file. Suggest one concrete opening sentence the seller can send.
 5. If Not a Fit: one sentence why. Do not invent reasons.
 
 ## Output format (use exactly these headers)
@@ -218,12 +218,13 @@ Top 3 outreach opportunities ranked by score. For each: contact name + role (if 
 specific approach angle, and a suggested opening message the seller can send immediately.
 
 ## Sources
-Every source URL as a Markdown link: [page title or domain](URL), one per line.
-Use ONLY URLs that appear in the research findings — do not invent any.
+Every source URL you cited as a Markdown link: [page title or domain](URL), one per line.
+Use ONLY URLs that appear in your task or in search_kb results — do not invent any.
 
 ## Rules
-- Do NOT do web searches — all context is already in the task.
-- Call write_document(type="match_report", title="Match: [client name] — [today's date]") with the full report.
+- Keep the report under about 1,800 words.
+- Use the exact title your task gives for write_document; do not change the date in it.
+- Call write_document(type="match_report", ...) once with the full report.
 - Stop immediately after write_document returns.`,
 
   orchestrate: `You are an orchestration agent for a B2B sales intelligence platform.
@@ -374,7 +375,7 @@ Call write_document(type="research") with the complete report. After it returns,
 2. **Regulatory pressures** — EU AI Act, DORA, NIS2, GDPR enforcement, industry-specific mandates, compliance deadlines
 3. **Operational pain points** — systems outgrown, vendor frustrations, process inefficiencies from press releases, job postings, or executive interviews
 4. **Budget signals** — CAPEX/OPEX announcements, cost-cutting programs, board-approved tech initiatives, RFPs/tenders
-5. **Hiring signals** — surges in cloud engineers, compliance officers, data scientists, AI/ML roles that reveal priorities
+5. **Hiring signals** — surges in cloud engineers, compliance officers, data scientists, AI/ML roles that reveal priorities. If the linkedin_jobs tool is available, call linkedin_jobs(company) and read the most telling postings with linkedin_job — job descriptions name the systems and problems a team has
 6. **Executive statements** — CEO, CTO, CRO, CFO quotes from press, earnings calls, conference talks (2024–2026)
 7. **Conference/video talks** — search "{company} CEO interview 2025", "{company} CTO conference talk 2025"; fetch any found pages for key quotes
 8. **LinkedIn signals** — search "{company} CTO CEO LinkedIn post 2025 2026" for public executive posts
@@ -431,12 +432,12 @@ RULES:
 
 // Tools allowed per agent type (omit web_search/fetch_page for KB-only types)
 const AGENT_TOOL_ALLOWLIST: Record<string, Set<string>> = {
-  research:       new Set(['search_kb', 'get_client', 'search_clients', 'web_search', 'fetch_page', 'write_document']),
-  osint:          new Set(['search_kb', 'get_client', 'search_clients', 'web_search', 'fetch_page', 'write_document']),
+  research:       new Set(['search_kb', 'get_client', 'search_clients', 'web_search', 'fetch_page', 'linkedin_jobs', 'linkedin_job', 'write_document']),
+  osint:          new Set(['search_kb', 'get_client', 'search_clients', 'web_search', 'fetch_page', 'linkedin_jobs', 'linkedin_job', 'write_document']),
   monitor:              new Set(['list_clients', 'get_client', 'write_document']),
   product_research:     new Set(['search_kb', 'web_search', 'fetch_page', 'write_document']),
   product_deep_research: new Set(['search_kb', 'web_search', 'fetch_page', 'write_document']),
-  pain_point_research:  new Set(['search_kb', 'get_client', 'web_search', 'fetch_page', 'write_document']),
+  pain_point_research:  new Set(['search_kb', 'get_client', 'web_search', 'fetch_page', 'linkedin_jobs', 'linkedin_job', 'write_document']),
   match_monitor:        new Set(['list_clients', 'get_client', 'write_document']),
   enrichment:     new Set(['search_kb', 'get_client', 'search_clients', 'web_search', 'fetch_page', 'write_document']),
   contact_extraction: new Set(['get_recent_findings', 'create_contact', 'web_search']),
@@ -488,6 +489,7 @@ async function buildModel(providerName: string, modelId: string, orgId?: number)
   }
 
   const p = await resolveProviderForOrg(providerName, orgId, db.getOrgLlmOverlay);
+  modelId = orgModelFor(modelId, p);   // a workspace's own key runs the workspace's own model
 
   if (p.kind === 'anthropic') {
     // getModel accepts a union of known model IDs; cast for runtime strings.
@@ -522,6 +524,7 @@ async function buildModel(providerName: string, modelId: string, orgId?: number)
 
   // Custom OpenAI-compatible endpoint. The apiKey MUST be non-empty — pi-ai's
   // openai-completions provider throws 'No API key' on keyless local servers.
+  const headers = gatewayHeaders(p.baseUrl);
   return {
     model: {
       id: modelId,
@@ -529,11 +532,15 @@ async function buildModel(providerName: string, modelId: string, orgId?: number)
       api: 'openai-completions',
       provider: p.name,
       baseUrl: p.baseUrl || `${config.ollamaUrl}/v1`,
+      ...(headers ? { headers } : {}),
       reasoning: false,
       input: ['text'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 32768,
-      maxTokens: 8192,
+      // One turn has to hold a whole report inside a tool call (plus the model's
+      // reasoning, which counts against the same budget). At 8192 reports were
+      // cut off mid-sentence and a match report never reached write_document.
+      maxTokens: 16_384,
     },
     apiKey: p.apiKey || 'local',
   };
@@ -605,6 +612,31 @@ function buildOAuthModel(
   return { model, apiKey };
 }
 
+/** Agents whose whole job is one document built from the knowledge base (no web research needed first). */
+const WRITES_WITHOUT_RESEARCH = new Set(['match_synthesis']);
+
+/** Agents that must leave at least one document; a run that wrote none has failed. */
+export const MUST_WRITE_DOCUMENT = new Set([
+  'research', 'osint', 'pain_point_research', 'match_synthesis', 'product_research', 'product_deep_research',
+]);
+
+/**
+ * Once a run is cancelled or timed out, tool calls the model had already
+ * queued must not run any more: without this a cancelled run still searched
+ * and fetched for another half minute.
+ */
+export function stopWhenAborted(tools: AgentTool[], signal: AbortSignal): AgentTool[] {
+  return tools.map(t => ({
+    ...t,
+    execute: (async (id: string, params: unknown, toolSignal?: AbortSignal) => {
+      if (signal.aborted) {
+        return { content: [{ type: 'text', text: 'This run was stopped. Do not call any more tools.' }], details: { stopped: true } };
+      }
+      return (t.execute as (...a: unknown[]) => unknown)(id, params, toolSignal);
+    }) as AgentTool['execute'],
+  }));
+}
+
 export interface RunAgentOptions {
   orgId: number;
   agentRunId: number;
@@ -624,7 +656,7 @@ export async function runPiAgent(opts: RunAgentOptions): Promise<void> {
     opts.useBrowserFetch ?? false);
 
   const allowlist = AGENT_TOOL_ALLOWLIST[opts.agentType] ?? AGENT_TOOL_ALLOWLIST.research;
-  const tools = allTools.filter(t => allowlist.has(t.name));
+  const tools = stopWhenAborted(allTools.filter(t => allowlist.has(t.name)), opts.abortController.signal);
 
   const systemPrompt = buildSystemPrompt(opts.agentType);
   const { model: agentModel, apiKey } = await buildModel(opts.provider, opts.model, opts.orgId);
@@ -654,8 +686,30 @@ export async function runPiAgent(opts: RunAgentOptions): Promise<void> {
   });
 
   // Usage metering (Phase 6a): sum token usage over the run → one llm_usage_events row
-  const usage = usageCollector(opts.orgId, opts.provider, opts.model, `agent:${opts.agentType}`, opts.agentRunId);
+  // meter the model that actually ran (a workspace's own key may swap it — see orgModelFor)
+  const usage = usageCollector(opts.orgId, ranOn(agentModel, opts.provider), (agentModel as { id?: string }).id ?? opts.model, `agent:${opts.agentType}`, opts.agentRunId);
   try { (agent as any).subscribe?.((event: any) => usage.onEvent(event)); } catch { /* optional */ }
+
+  // Long runs are steered, not cut off (steering.ts): after many tool calls the
+  // agent is told to narrow down to the newest news; near the time limit, to write up.
+  const steering = newSteeringState();
+  const startedAt = Date.now();
+  const steerCfg = {
+    afterToolCalls: config.steerAfterToolCalls, repeatEvery: config.steerRepeatEvery,
+    maxRunTimeMs: config.maxRunTimeMs, wrapUpAtFraction: 0.85,
+  };
+  try {
+    (agent as any).subscribe?.(() => {
+      const text = nextSteering(steerCfg, steering, {
+        toolCalls: opts.toolCallLog.length, elapsedMs: Date.now() - startedAt,
+        agentType: opts.agentType, subject: opts.subject,
+      });
+      if (!text) return;
+      console.log(`[pi-agent] run ${opts.agentRunId}: steering after ${opts.toolCallLog.length} tool calls`);
+      opts.toolCallLog.push({ tool: 'steering', args: {}, result: text, ts: new Date().toISOString() });
+      (agent as any).steer?.({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
+    });
+  } catch { /* optional */ }
 
   try {
     await agent.prompt(opts.task);
@@ -663,8 +717,17 @@ export async function runPiAgent(opts: RunAgentOptions): Promise<void> {
     await usage.flush();
   }
 
-  // Force a final document if the model did tool calls but never wrote one
-  if (opts.toolCallLog.length > 0) {
+  // A cancelled or timed-out run stops here. Without this check the "force a
+  // final document" prompts below started the agent again after the abort: a
+  // cancelled run kept researching for minutes and was then recorded as done.
+  if (opts.abortController.signal.aborted) {
+    throw new Error('run aborted');
+  }
+
+  // Force a final document if the model did tool calls but never wrote one —
+  // or, for the agents that exist to write one document from what is already
+  // known, if it answered in prose without calling a tool at all.
+  if (opts.toolCallLog.length > 0 || WRITES_WITHOUT_RESEARCH.has(opts.agentType)) {
     const wroteDoc = opts.toolCallLog.some(tc => tc.tool === 'write_document');
 
     if (opts.agentType === 'enrichment') {
@@ -885,6 +948,16 @@ export async function runPiComplete(opts: {
 }
 
 /** Sum pi-ai Usage objects seen on an agent's assistant messages → one usage row per run. */
+/**
+ * The provider a built model actually calls. A workspace's own key replaces the
+ * platform provider the server asked for (resolveProviderForOrg), so usage must
+ * be metered under the provider that ran, not the one that was requested.
+ */
+export function ranOn(model: unknown, requested: string): string {
+  const name = (model as { provider?: unknown } | null)?.provider;
+  return typeof name === 'string' && name ? name : requested;
+}
+
 export function usageCollector(orgId: number, provider: string, model: string, surface: string, agentRunId?: number) {
   let prompt = 0, completion = 0, cost = 0, seen = 0;
   return {
@@ -952,7 +1025,7 @@ export async function runPiChat(opts: ChatOptions): Promise<ChatResult> {
     try { (agent as unknown as { abort?: () => void }).abort?.(); } catch { /* ignore */ }
   });
 
-  const chatUsage = usageCollector(opts.orgId, opts.provider, opts.model, 'chat');
+  const chatUsage = usageCollector(opts.orgId, ranOn(agentModel, opts.provider), (agentModel as { id?: string }).id ?? opts.model, 'chat');
   // Surface agent lifecycle as readable progress events for the UI
   if (opts.onEvent) {
     const emit = opts.onEvent;

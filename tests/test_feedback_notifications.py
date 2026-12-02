@@ -112,19 +112,67 @@ class TestFeedback:
         assert resp.status_code == 200
         assert resp.json()["ok"] is True
 
-    def test_submit_feedback_unauthenticated(self, app_client):
-        """POST /api/feedback without auth header still returns 200 (open endpoint)."""
+    def test_submit_feedback_unauthenticated_is_refused(self, app_client):
+        """Feedback writes to the workspace and messages its admins — signed-in users only."""
         with (
             patch("server.db_module._pool", None),
-            patch("notifications.notify"),
+            patch("notifications.notify") as mock_notify,
+            patch("notifications.notify_admin_chat") as mock_admin,
         ):
             resp = app_client.post(
                 "/api/feedback",
                 json={"subject": "Anonymous tip", "message": "This feature rocks"},
                 # No Authorization header
             )
-        assert resp.status_code == 200
-        assert resp.json()["ok"] is True
+        assert resp.status_code == 401
+        assert not mock_notify.called and not mock_admin.called
+
+    def test_submit_feedback_stores_category_and_caps_length(self, app_client):
+        with (
+            patch("server.db_module.get_embedding", return_value=[0.1] * 768),
+            patch("server.db_module.index_document", new_callable=AsyncMock, return_value=1) as index,
+            patch("server.db_module._pool") as mock_pool,
+            patch("notifications.notify"),
+            patch("notifications.notify_admin_chat"),
+        ):
+            mock_conn = AsyncMock()
+            mock_conn.fetchrow = AsyncMock(return_value={"id": 1, "org_id": 1, "username": "konrad"})
+            mock_pool.acquire = MagicMock(return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_conn), __aexit__=AsyncMock(return_value=False)))
+            for category, stored in (("idea", "idea"), ("nonsense", "other")):
+                resp = app_client.post(
+                    "/api/feedback",
+                    json={"subject": "s" * 500, "message": "m" * 9000, "category": category},
+                    headers=AUTH,
+                )
+                assert resp.status_code == 200
+                kw = index.call_args.kwargs
+                assert kw["metadata"]["category"] == stored
+                assert len(kw["title"]) == 200 and len(kw["content"]) == 4000 and kw["org_id"] == 1
+
+    def test_list_feedback_is_admin_only_and_org_scoped(self, app_client):
+        import datetime as dt
+        import routers.feedback as fb
+        from fastapi import HTTPException
+        import asyncio as aio
+
+        with pytest.raises(HTTPException) as exc:
+            aio.run(fb.list_feedback(user={"id": 2, "org_id": 1, "role": "member"}))
+        assert exc.value.status_code == 403
+
+        row = {"id": 7, "title": "Bug report", "content": "Something broke",
+               "metadata": '{"category": "bug", "submitted_by": "konrad", "page": "/clients"}',
+               "created_at": dt.datetime(2026, 12, 1, 12, 0)}
+        mock_conn = AsyncMock()
+        mock_conn.fetch = AsyncMock(return_value=[row])
+        with patch.object(fb, "DB_AVAILABLE", True), patch.object(fb.db_module, "_pool") as mock_pool:
+            mock_pool.acquire = MagicMock(return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_conn), __aexit__=AsyncMock(return_value=False)))
+            out = aio.run(fb.list_feedback(user={"id": 1, "org_id": 5, "role": "admin"}))
+        assert out["count"] == 1 and out["items"][0]["category"] == "bug"
+        assert out["items"][0]["submitted_by"] == "konrad"
+        sql, org_id = mock_conn.fetch.call_args.args[0], mock_conn.fetch.call_args.args[1]
+        assert "org_id = $1" in sql and org_id == 5
 
     def test_submit_feedback_missing_fields_returns_400(self, app_client):
         """POST /api/feedback with empty body returns 400."""

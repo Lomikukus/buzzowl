@@ -1,0 +1,34 @@
+# Line endings. Several files are copied or mounted into Linux containers; with
+# Windows line endings (CRLF) the server container dies at start, because the
+# kernel looks for an interpreter called "/bin/sh\r". Git on Windows converts
+# text files to CRLF by default, so the files that must stay LF are pinned here.
+
+* text=auto
+
+# Run or read inside Linux containers: always LF.
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+*.yml           text eol=lf
+*.yaml          text eol=lf
+*.sql           text eol=lf
+*.py            text eol=lf
+*.ts            text eol=lf
+*.js            text eol=lf
+*.json          text eol=lf
+*.html          text eol=lf
+*.css           text eol=lf
+.env.example    text eol=lf
+.dockerignore   text eol=lf
+
+# Run by Windows itself. cmd.exe needs CRLF; PowerShell reads either.
+*.cmd           text eol=crlf
+*.bat           text eol=crlf
+*.ps1           text eol=lf
+
+# Never touched.
+*.png   binary
+*.jpg   binary
+*.woff2 binary
+*.wav   binary
+*.m4a   binary
+*.mp3   binary

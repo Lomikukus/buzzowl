@@ -172,11 +172,14 @@ async def first_run_bootstrap() -> None:
                         "INSERT INTO registration_keys (reg_key, label) VALUES ($1, $2)",
                         key, "first-run bootstrap",
                     )
-            banner = f"FIRST RUN: no organisation exists yet — register at /login with key {key}"
+            # ./install.sh prints this same link; it is here for people who
+            # started the containers themselves. The key sits after the '#', so
+            # the browser never sends it in a request line.
+            banner = f"FIRST RUN: create your account at http://localhost:8000/login#setup={key}"
             console.print(f"\n[bold yellow]{'=' * 74}[/bold yellow]")
             console.print(f"[bold yellow]{banner}[/bold yellow]")
             console.print(f"[bold yellow]{'=' * 74}[/bold yellow]\n")
-            _boot_logger.warning("First run: register at /login with key %s", key)
+            _boot_logger.warning("First run: create your account at /login#setup=%s", key)
     except Exception as exc:
         _boot_logger.warning("First-run bootstrap skipped: %s", exc)
 
@@ -190,6 +193,11 @@ async def startup() -> None:
     ensure_dirs()
     _migrate_legacy_dirs()
     console.print(f"\n[bold]Buzzowl — live server[/bold]")
+    import plans as _plans
+    if not _plans.secret_key_configured():
+        console.print("  [bold red]No encryption key:[/bold red] set BUZZOWL_SECRET_KEY "
+                      "(openssl rand -hex 32) — org LLM keys and federation tokens "
+                      "cannot be stored until you do")
     loop = asyncio.get_event_loop()
     if config.get("transcription_mode", "local") == "local":
         console.print(f"  Default live model: [yellow]{config['live_model']}[/yellow]")
@@ -210,6 +218,23 @@ async def startup() -> None:
             pool_max=int(config.get("db_pool_max", 20)),
         )
         await first_run_bootstrap()
+
+        # A single-workspace install runs background model calls on that
+        # workspace's own key (llm.refresh_default_org). Re-checked every minute
+        # so a second workspace switches the default off again.
+        import llm as _llm
+        await _llm.refresh_default_org()
+        try:
+            import notifications as _notifications
+            await _notifications.refresh_stored_token()   # bot token saved in Settings
+        except Exception as exc:
+            _boot_logger.warning("Telegram token not loaded: %s", exc)
+
+        async def _keep_default_org() -> None:
+            while True:
+                await asyncio.sleep(60)
+                await _llm.refresh_default_org()
+        asyncio.create_task(_keep_default_org())
 
     # Internal-API security posture: with no agent_service_token the internal
     # endpoints fail closed (401) unless the explicit dev backdoor is set.

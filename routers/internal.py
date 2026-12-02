@@ -9,26 +9,18 @@ ALLOW_INSECURE_INTERNAL=1 is set in the environment.
 
 import asyncio
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
 from context import DB_AVAILABLE, cache_clear, config, db_module
+from routers.auth import check_service_token
 from routers.pipeline import _trigger_osint, _trigger_research
 
 logger = logging.getLogger("wk.internal")
 
 router = APIRouter(prefix="/api/internal")
-
-
-def insecure_internal_allowed() -> bool:
-    """Explicit dev backdoor: ALLOW_INSECURE_INTERNAL=1 disables internal auth.
-
-    Checked at request time so tests (and operators) can toggle it via env.
-    """
-    return os.environ.get("ALLOW_INSECURE_INTERNAL", "") == "1"
 
 
 def _check_token(request: Request) -> None:
@@ -37,17 +29,7 @@ def _check_token(request: Request) -> None:
     - Token configured  → require exactly `Authorization: Bearer {token}`.
     - Token empty       → 401 ALWAYS, unless ALLOW_INSECURE_INTERNAL=1 (dev).
     """
-    token = config.get("agent_service_token", "")
-    if not token:
-        if insecure_internal_allowed():
-            return
-        raise HTTPException(
-            status_code=401,
-            detail="Internal APIs disabled: agent_service_token is not configured",
-        )
-    auth = request.headers.get("authorization", "")
-    if not auth.startswith("Bearer ") or auth[7:] != token:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    check_service_token(request, config.get("agent_service_token", ""))
 
 
 # ---------------------------------------------------------------------------

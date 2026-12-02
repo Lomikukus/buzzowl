@@ -295,9 +295,16 @@ async def promote_session(session_id: str) -> dict:
     import asyncio
     import requests as _req
 
+    # The promote endpoint requires auth; this local server identifies itself
+    # with the internal service token (same one the agent service uses).
+    svc_token = _cfg.get("agent_service_token") or os.environ.get("AGENT_SERVICE_TOKEN", "")
+    if not svc_token:
+        return {"error": "Promote failed: set AGENT_SERVICE_TOKEN (or agent_service_token "
+                         "in config.yaml) so this server can authenticate to the API"}
     try:
         resp = _req.post(
             f"http://localhost:8000/api/pipeline/staged/{session_id}/promote",
+            headers={"Authorization": f"Bearer {svc_token}"},
             timeout=120,
         )
         return resp.json()

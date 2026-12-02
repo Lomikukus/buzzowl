@@ -1373,6 +1373,19 @@ async def get_user_by_username(org_id: int, username: str) -> Optional[dict]:
         return dict(row) if row else None
 
 
+async def get_users_by_email(org_id: int, email: str) -> list[dict]:
+    """Accounts in ONE workspace with this email (case-insensitive). A list, because
+    older rows were never checked for duplicates."""
+    if not _pool or not (email or "").strip():
+        return []
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT * FROM users WHERE org_id = $1 AND lower(email) = lower($2) ORDER BY id LIMIT 5",
+            org_id, email.strip(),
+        )
+        return [dict(r) for r in rows]
+
+
 async def list_users(org_id: int) -> list[dict]:
     if not _pool:
         return []
@@ -1705,19 +1718,26 @@ async def upsert_client(
     embedding: list[float],
     date_str: Optional[str] = None,
     created_by: Optional[int] = None,
+    meeting: bool = False,
 ) -> int:
-    """Upsert a client. Returns the client id, or -1 if DB is offline."""
+    """Upsert a client. Returns the client id, or -1 if DB is offline.
+
+    session_count is the number of meetings with the client, so it only moves
+    when `meeting` is set (the transcript pipeline). Adding a client by hand, by
+    import or through an agent is not a meeting — it used to count as one, and
+    every new client showed "1 meeting" that never took place."""
     if not _pool:
         return -1
     vec = embedding if embedding else None
+    step = 1 if meeting else 0
     async with _pool.acquire() as conn:
         row = await conn.fetchrow(
             """
             INSERT INTO clients (org_id, name, metadata, embedding, session_count, last_activity, created_by)
-            VALUES ($1, $2, $3, $4, 1, $5, $6)
+            VALUES ($1, $2, $3, $4, $7, $5, $6)
             ON CONFLICT (org_id, name) DO UPDATE SET
-                session_count = clients.session_count + 1,
-                last_activity = EXCLUDED.last_activity,
+                session_count = clients.session_count + $7,
+                last_activity = COALESCE(EXCLUDED.last_activity, clients.last_activity),
                 metadata      = clients.metadata || EXCLUDED.metadata,
                 embedding     = CASE
                                     WHEN EXCLUDED.embedding IS NOT NULL THEN EXCLUDED.embedding
@@ -1725,7 +1745,7 @@ async def upsert_client(
                                 END
             RETURNING id
             """,
-            org_id, name, metadata, vec, date_str, created_by,
+            org_id, name, metadata, vec, date_str, created_by, step,
         )
         return row["id"]
 
@@ -2089,19 +2109,26 @@ async def upsert_contact(
     client_id: Optional[int] = None,
     date_str: Optional[str] = None,
     created_by: Optional[int] = None,
+    meeting: bool = False,
 ) -> int:
-    """Upsert a contact. Returns the contact id, or -1 if DB is offline."""
+    """Upsert a contact. Returns the contact id, or -1 if DB is offline.
+
+    session_count counts meetings with the person, so it only moves when
+    `meeting` is set (the transcript pipeline) — the same rule as upsert_client.
+    A contact added by hand, by import or from research does not start with a
+    meeting that never took place."""
     if not _pool:
         return -1
     vec = embedding if embedding else None
+    step = 1 if meeting else 0
     async with _pool.acquire() as conn:
         row = await conn.fetchrow(
             """
             INSERT INTO contacts (org_id, name, metadata, embedding, client_id, session_count, last_activity, created_by)
-            VALUES ($1, $2, $3, $4, $5, 1, $6, $7)
+            VALUES ($1, $2, $3, $4, $5, $8, $6, $7)
             ON CONFLICT (org_id, name) DO UPDATE SET
-                session_count = contacts.session_count + 1,
-                last_activity = EXCLUDED.last_activity,
+                session_count = contacts.session_count + $8,
+                last_activity = COALESCE(EXCLUDED.last_activity, contacts.last_activity),
                 client_id     = COALESCE(EXCLUDED.client_id, contacts.client_id),
                 metadata      = contacts.metadata || EXCLUDED.metadata,
                 embedding     = CASE
@@ -2110,7 +2137,7 @@ async def upsert_contact(
                                 END
             RETURNING id
             """,
-            org_id, name, metadata, vec, client_id, date_str, created_by,
+            org_id, name, metadata, vec, client_id, date_str, created_by, step,
         )
         return row["id"]
 
@@ -3035,34 +3062,48 @@ async def patch_agent_run_output(run_id: int, patch: dict) -> None:
         )
 
 
+# One agent run is two rows: the server's own (trigger_type = how it was started,
+# output.service_run_id = the agent service's id) and the row the agent service
+# writes for itself (trigger_type 'external_service', which documents point at).
+# Lists and counts must show a run once, so they leave out the second row
+# whenever a server row refers to it. A run posted straight to the agent
+# service has no such partner and stays visible.
+_NOT_MIRROR_RUN = """NOT (r.trigger_type = 'external_service' AND EXISTS (
+                  SELECT 1 FROM agent_runs p
+                   WHERE p.org_id = r.org_id AND p.id <> r.id
+                     AND p.output->>'service_run_id' = r.id::text))"""
+
+
 async def get_agent_activity(org_id: int, days: int = 7) -> dict:
     """Return a weekly activity summary: per-type counts + recent run list."""
     if not _pool:
         return {"summary": [], "runs": []}
     async with _pool.acquire() as conn:
         summary_rows = await conn.fetch(
-            """
-            SELECT agent_type,
-                   COUNT(*)                                      AS total,
-                   COUNT(*) FILTER (WHERE status = 'done')      AS done,
-                   COUNT(*) FILTER (WHERE status = 'failed')    AS failed,
-                   COUNT(*) FILTER (WHERE status IN ('pending','running')) AS active
-            FROM agent_runs
-            WHERE org_id = $1
-              AND created_at >= NOW() - ($2 || ' days')::interval
-            GROUP BY agent_type
+            f"""
+            SELECT r.agent_type,
+                   COUNT(*)                                        AS total,
+                   COUNT(*) FILTER (WHERE r.status = 'done')      AS done,
+                   COUNT(*) FILTER (WHERE r.status = 'failed')    AS failed,
+                   COUNT(*) FILTER (WHERE r.status IN ('pending','running')) AS active
+            FROM agent_runs r
+            WHERE r.org_id = $1
+              AND r.created_at >= NOW() - ($2 || ' days')::interval
+              AND {_NOT_MIRROR_RUN}
+            GROUP BY r.agent_type
             ORDER BY total DESC
             """,
             org_id, str(days),
         )
         run_rows = await conn.fetch(
-            """
-            SELECT id, agent_type, status, task, trigger_type,
-                   created_at, completed_at, error
-            FROM agent_runs
-            WHERE org_id = $1
-              AND created_at >= NOW() - ($2 || ' days')::interval
-            ORDER BY created_at DESC
+            f"""
+            SELECT r.id, r.agent_type, r.status, r.task, r.trigger_type,
+                   r.created_at, r.completed_at, r.error
+            FROM agent_runs r
+            WHERE r.org_id = $1
+              AND r.created_at >= NOW() - ($2 || ' days')::interval
+              AND {_NOT_MIRROR_RUN}
+            ORDER BY r.created_at DESC
             LIMIT 50
             """,
             org_id, str(days),
@@ -3078,12 +3119,13 @@ async def list_agent_runs(org_id: int, limit: int = 20) -> list[dict]:
         return []
     async with _pool.acquire() as conn:
         rows = await conn.fetch(
-            """
-            SELECT id, agent_type, status, task, trigger_type,
-                   triggered_by, created_at, completed_at, error
-            FROM agent_runs
-            WHERE org_id = $1
-            ORDER BY created_at DESC
+            f"""
+            SELECT r.id, r.agent_type, r.status, r.task, r.trigger_type,
+                   r.triggered_by, r.created_at, r.completed_at, r.error
+            FROM agent_runs r
+            WHERE r.org_id = $1
+              AND {_NOT_MIRROR_RUN}
+            ORDER BY r.created_at DESC
             LIMIT $2
             """,
             org_id, limit,
@@ -5037,3 +5079,100 @@ async def remove_user_setting_keys(user_id: int, keys: list[str]) -> None:
     async with _pool.acquire() as conn:
         await conn.execute("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) - $2::text[] WHERE id = $1",
                            user_id, keys)
+
+
+# ---------------------------------------------------------------------------
+# Match evidence (matching.py): what is already on file about ONE client
+# ---------------------------------------------------------------------------
+
+_EVIDENCE_COLUMNS = (
+    "d.id, d.type, d.title, d.content, d.metadata, d.created_at, "
+    "d.metadata->>'source_url' AS source_url"
+)
+_CLIENT_DOC_JOIN = (
+    "FROM documents d JOIN document_links dl "
+    "ON dl.document_id = d.id AND dl.entity_type = 'client' AND dl.entity_id = $2 "
+    "WHERE d.org_id = $1"
+)
+
+
+def _evidence_rows(rows) -> list[dict]:
+    out = []
+    for r in rows:
+        row = dict(r)
+        if isinstance(row.get("metadata"), str):
+            try:
+                row["metadata"] = json.loads(row["metadata"])
+            except json.JSONDecodeError:
+                row["metadata"] = {}
+        out.append(row)
+    return out
+
+
+async def latest_client_docs(org_id: int, client_id: int, types: tuple) -> list[dict]:
+    """The newest document of each given type linked to the client, in `types` order."""
+    if not _pool:
+        return []
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT DISTINCT ON (d.type) {_EVIDENCE_COLUMNS} {_CLIENT_DOC_JOIN} "
+            "AND d.type = ANY($3::text[]) ORDER BY d.type, d.created_at DESC",
+            org_id, client_id, list(types),
+        )
+    found = {r["type"]: r for r in _evidence_rows(rows)}
+    return [found[t] for t in types if t in found]
+
+
+async def recent_client_docs(org_id: int, client_id: int, types: tuple, limit: int = 6) -> list[dict]:
+    """The newest documents of the given types linked to the client."""
+    if not _pool:
+        return []
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT {_EVIDENCE_COLUMNS} {_CLIENT_DOC_JOIN} "
+            "AND d.type = ANY($3::text[]) ORDER BY d.created_at DESC LIMIT $4",
+            org_id, client_id, list(types), limit,
+        )
+    return _evidence_rows(rows)
+
+
+async def search_client_evidence(
+    org_id: int,
+    client_id: int,
+    tsquery: str,
+    embedding: Optional[list] = None,
+    types: tuple = ("finding", "signal"),
+    limit: int = 5,
+) -> list[dict]:
+    """The client's stored documents that best match an OR-query (and, when the
+    install has embeddings, a query vector). Scoped to one org AND one client."""
+    if not _pool or not tsquery.strip():
+        return []
+    async with _pool.acquire() as conn:
+        if embedding:
+            rows = await conn.fetch(
+                f"""
+                SELECT {_EVIDENCE_COLUMNS},
+                       0.6 * ts_rank_cd(d.fts_doc, to_tsquery('english', $3), 32)
+                     + 0.4 * COALESCE(1 - (d.embedding <=> $6), 0) AS score
+                {_CLIENT_DOC_JOIN}
+                  AND d.type = ANY($4::text[])
+                  AND (d.fts_doc @@ to_tsquery('english', $3)
+                       OR (d.embedding IS NOT NULL AND (1 - (d.embedding <=> $6)) > 0.35))
+                ORDER BY score DESC, d.created_at DESC LIMIT $5
+                """,
+                org_id, client_id, tsquery, list(types), limit, embedding,
+            )
+        else:
+            rows = await conn.fetch(
+                f"""
+                SELECT {_EVIDENCE_COLUMNS},
+                       ts_rank_cd(d.fts_doc, to_tsquery('english', $3), 32) AS score
+                {_CLIENT_DOC_JOIN}
+                  AND d.type = ANY($4::text[])
+                  AND d.fts_doc @@ to_tsquery('english', $3)
+                ORDER BY score DESC, d.created_at DESC LIMIT $5
+                """,
+                org_id, client_id, tsquery, list(types), limit,
+            )
+    return _evidence_rows(rows)

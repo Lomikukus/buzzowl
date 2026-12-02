@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import unicodedata
 from datetime import datetime, timezone
 from typing import Optional
@@ -24,7 +25,7 @@ import llm
 from routers.auth import _limit
 
 from context import DB_AVAILABLE, config, console, db_module, cache_get, cache_set
-from routers.auth import current_user
+from routers.auth import check_service_token, current_user
 
 logger = logging.getLogger("wk.agents")
 
@@ -83,27 +84,56 @@ async def _fetch_match_products(org_id: int) -> list:
 # Agent service (Pi / Hermes) helpers
 # ---------------------------------------------------------------------------
 
+# A new client gets two runs, and each has ONE job, because a seller needs two
+# things: a general summary of the client, and its newest news. (Both runs used
+# to get the same seven-part task — they started in the same second, could not
+# see each other's work, and wrote most facts twice.)
+
+# research agent → the general summary
 _RESEARCH_TASK_TEMPLATE = (
-    "Research {subject} in depth for a B2B sales context. Prioritise 2025 and 2026 information. Cover all of: "
-    "(1) Industry classification — identify the company's primary industry using a standard category "
+    "Write a general summary of {subject} for a B2B seller. Use current information (this year and last). "
+    "Cover, briefly: "
+    "(1) What the company does and its primary industry, as a standard category "
     "(e.g. Automotive, Software/SaaS, Healthcare, Financial Services, Manufacturing, Retail, "
     "Logistics, Consulting, Energy, Telecoms, Media). "
-    "Call update_client with {{\"industry\": \"<category>\"}} to save this to the client record. "
-    "(2) Financials — most recent revenue, operating profit, R&D spend, headcount, and growth trajectory. "
-    "Prefer official press releases and earnings reports over secondary sources. "
-    "(3) Leadership & decision-makers — CEO, CFO, CTO, CRO, VP Sales/Marketing with LinkedIn profiles. "
-    "Note executive changes in the last 12 months. Who is the economic buyer for technology purchases? "
-    "(4) Strategic priorities — product roadmap, recent M&A, key investments, digital transformation programmes. "
-    "(5) Technology & vendors — known tech stack, current ERP/CRM/cloud vendors, outsourcing partners. "
-    "Any public RFPs, tenders, or vendor consolidation signals. "
-    "(6) Sales intelligence signals — stated pain points, budget signals, hiring surges in relevant departments, "
-    "regulatory pressures, competitive threats, public complaints or analyst criticism. "
-    "(7) Recent news from the last 12 months — prefer Reuters, Bloomberg, TechCrunch, or the company newsroom. "
-    "Discard anything dated before 2024. "
-    "Every claim must include the source URL. Discard pages with no verifiable source URL. "
-    "Write individual findings as you go (type='finding'). "
-    "End with a comprehensive final report (type='research') including a ## Sources section."
+    "(2) Size and financial position — latest revenue, profit, headcount and the direction they are moving. "
+    "Prefer official reports over secondary sources. "
+    "(3) Leadership and decision-makers — the CEO, CFO and whoever owns technology and purchasing; "
+    "executive changes in the last 12 months; who is the likely buyer for technology. "
+    "(4) Strategic priorities — the programmes and investments the company itself talks about. "
+    "(5) Technology and vendors — known systems, cloud and outsourcing partners. "
+    "(6) Pain points and buying signals — stated problems, cost pressure, hiring in relevant departments. "
+    "Do NOT collect news: a separate agent covers the newest news. "
+    "Save a fact as its own document (type='finding', or type='signal' for a buying signal) only when a "
+    "seller would act on it — a handful at most, each with its source URL. "
+    "End with one final report (type='research') of at most about 1,200 words that opens with a "
+    "'## Summary' of at most 150 words and ends with a ## Sources section. "
+    "Every claim needs its source; mark what you could not verify as (unconfirmed)."
 )
+
+# osint agent → the newest news
+_NEWS_TASK_TEMPLATE = (
+    "Find the newest news about {subject} for a B2B seller. Today is {today}; what counts is the last 90 days. "
+    "Start with news searches right away — the company's own newsroom and press releases, Reuters, "
+    "Bloomberg, the business and trade press. Look for: results and guidance, leadership changes, "
+    "restructuring, strategy announcements, M&A and partnerships, large technology or vendor decisions, "
+    "regulatory or legal events. "
+    "Do NOT write a company profile: a separate agent writes the general summary. "
+    "Ignore anything older than 90 days, unless nothing newer exists — then say so. "
+    "Save each notable development once as its own document (type='signal') with the date of the event "
+    "and its source URL — at most 8. "
+    "End with one final report (type='osint') of at most about 800 words: '## Newest news' as a list, "
+    "newest first, each item with its date (YYYY-MM-DD), what happened, why it matters to a seller, "
+    "and its source; then '## What this means for a seller' in at most 5 bullets; then ## Sources. "
+    "Only include events with a verifiable source URL."
+)
+
+
+def _default_task(agent_type: str, subject: str) -> str:
+    """The standing task for a client run when the caller gives none."""
+    from datetime import date
+    template = _NEWS_TASK_TEMPLATE if agent_type == "osint" else _RESEARCH_TASK_TEMPLATE
+    return template.format(subject=subject, today=date.today().isoformat())
 
 
 _PRODUCT_RESEARCH_TASK_TEMPLATE = (
@@ -181,25 +211,29 @@ _PAIN_POINT_RESEARCH_TEMPLATE = (
 )
 
 _MATCH_SYNTHESIS_TEMPLATE = (
-    "You are a senior B2B sales strategist. You have been given confirmed research about {client_name}'s "
-    "pain points, strategic initiatives, regulatory pressures, and buying signals. "
-    "Each research finding below ends with 'Source: <URL>' — these are the real URLs you MUST use "
-    "as clickable links in your report. Do NOT invent or change any URLs.\n\n"
-    "You also have the seller's complete product catalog below.\n\n"
+    "You are a senior B2B sales strategist. Write a product-client match report for {client_name} "
+    "from what is ALREADY ON FILE about this client — it is all below. You have no web access and "
+    "must not research; your job is to match, not to find new facts.\n\n"
     "SELLER PRODUCTS:\n{product_list}\n\n"
-    "PAIN POINT RESEARCH SUMMARY (each finding includes its source URL):\n{pain_point_summary}\n\n"
+    "WHAT IS ON FILE (retrieved from the knowledge base for these products):\n{evidence}\n\n"
     "{hiring_signals}"
-    "Produce a detailed product-client match report. For EACH seller product:\n"
+    "Evidence items are numbered [E1], [E2], … and end with 'Source: <URL>' where a URL is known; the "
+    "summary and the news report carry their own source lists. Use those URLs verbatim as clickable "
+    "Markdown links. Never invent or change a URL. "
+    "If a product has little evidence, you may call search_kb(query, client='{client_name}') — at most "
+    "three times in total — to look for more on file. If there is still nothing, score the product low "
+    "and say that nothing on file supports it. Do not guess.\n\n"
+    "For EACH seller product:\n"
     "(1) Assign a fit score 1–10 using this rubric:\n"
     "    10 = explicit budget signal + confirmed matching initiative with direct evidence\n"
     "    7-8 = strong indirect evidence or regulatory mandate that clearly applies\n"
     "    5-6 = plausible fit, circumstantial signals\n"
     "    3-4 = weak or speculative signal\n"
-    "    1-2 = no supporting evidence found\n"
+    "    1-2 = no supporting evidence on file\n"
     "(2) Assess fit category: Strong Fit (score 7-10), Potential Fit (score 4-6), Not a Fit (score 1-3).\n"
     "(3) If STRONG or POTENTIAL FIT: cite the specific evidence with a clickable Markdown link "
-    "[text](URL) using the exact source URL from the findings. Name the best contact person by "
-    "name and role if known. Suggest a specific opening angle — one sentence the seller could send.\n"
+    "[text](URL) using the exact source URL. Name the best contact person by name and role if one is "
+    "on file. Suggest a specific opening angle — one sentence the seller could send.\n"
     "(4) If NOT A FIT: say so in one sentence and briefly explain why. Do not invent reasons.\n\n"
     "Output format — use EXACTLY these headers (include the score):\n"
     "  '## ✓ Strong Fit [score/10]: [Product Name]' — evidence + contact + opening angle\n"
@@ -210,10 +244,11 @@ _MATCH_SYNTHESIS_TEMPLATE = (
     "Top 3 outreach opportunities ranked by score. For each: contact name + role, "
     "specific approach angle, and a suggested opening message the seller can send immediately.\n\n"
     "## Sources\n"
-    "List every source URL as a Markdown link: [page title or domain](URL), one per line. "
-    "Use ONLY URLs that appear in the research findings above — do not invent any.\n\n"
+    "List every source URL you cited as a Markdown link: [page title or domain](URL), one per line. "
+    "Use ONLY URLs that appear above — do not invent any.\n\n"
+    "Keep the whole report under about 1,800 words. "
     "IMPORTANT: Call write_document(type='match_report', "
-    "title='Match: {client_name} — {{today_date}}') with the complete report. "
+    "title='Match: {client_name} — {today_date}') with the complete report. "
     "Include client_name='{client_name}' in the write_document call."
 )
 
@@ -242,7 +277,7 @@ async def _fire_agent_service(
         # Use ASCII form in the task string so agents find English-language sources
         # (Bloomberg, Reuters, LinkedIn omit umlauts). subject= keeps the canonical
         # name for DB client lookup and document linking.
-        "task": task or _RESEARCH_TASK_TEMPLATE.format(subject=_ascii_name(subject)),
+        "task": task or _default_task(agent_type, _ascii_name(subject)),
         "org_id": org_id,
         "subject": subject,
         # provider is the canonical field; brain stays one release for
@@ -399,7 +434,10 @@ async def _watch_agent_service_run(
                         logger.warning("Contact extraction trigger failed: %s", cx_err)
                 break
             else:
-                await db_module.update_agent_run(db_run_id, "running", tool_calls=tool_calls)
+                # The agent service runs a few agents at a time; the rest wait in
+                # its queue. Show those as waiting, not as running with 0 calls.
+                await db_module.update_agent_run(
+                    db_run_id, "pending" if status == "queued" else "running", tool_calls=tool_calls)
         except Exception as exc:
             logger.warning("Agent service poll error for run %s: %s", svc_run_id, exc)
 
@@ -603,17 +641,7 @@ async def agent_service_callback(body: dict, request: Request):
     Auth is fail-closed: no configured agent_service_token means the endpoint
     is disabled (401), unless the ALLOW_INSECURE_INTERNAL=1 dev backdoor is set.
     """
-    token = config.get("agent_service_token", "")
-    if not token:
-        if os.environ.get("ALLOW_INSECURE_INTERNAL", "") != "1":
-            raise HTTPException(
-                status_code=401,
-                detail="Internal APIs disabled: agent_service_token is not configured",
-            )
-    else:
-        auth = request.headers.get("authorization", "")
-        if not auth.startswith("Bearer ") or auth[7:] != token:
-            raise HTTPException(status_code=401, detail="Unauthorized")
+    check_service_token(request, config.get("agent_service_token", ""))
 
     svc_run_id  = body.get("run_id")
     status      = body.get("status", "done")
@@ -752,9 +780,14 @@ async def agent_service_callback(body: dict, request: Request):
     # match_synthesis complete → update client metadata + notify
     if final_status == "done" and agent_type == "match_synthesis" and org_id and subject:
         asyncio.create_task(_handle_match_synthesis_callback(org_id, svc_run_id, subject))
+    elif agent_type == "match_synthesis" and org_id and subject:
+        # otherwise the client stays at "researching" for good
+        await _set_match_state(org_id, subject, {
+            "match_status": "failed", "match_error": (error or "The match run did not finish.")[:300]})
 
-    # research/osint complete → generate brief → then auto-queue pain_point_research (proactive matching)
-    if final_status == "done" and agent_type in ("research", "osint") and org_id and subject:
+    # Summary or news run finished (either way — the other one may have succeeded):
+    # brief → profile → match from what is on file. Waits for the sibling run.
+    if agent_type in ("research", "osint") and org_id and subject:
         asyncio.create_task(_brief_then_match(org_id, subject))
 
     # Telegram push on success
@@ -822,15 +855,13 @@ async def agent_service_callback(body: dict, request: Request):
 async def internal_trigger_run(body: dict, request: Request):
     """Internal endpoint: Pi agent requests a child Pi run mid-reasoning.
 
-    Token-authenticated only — no user session required.
+    Token-authenticated only — no user session required. Fail-closed: with no
+    agent_service_token configured the endpoint is disabled (401), unless the
+    ALLOW_INSECURE_INTERNAL=1 dev backdoor is set.
     Body: { agent_type, subject, task?, org_id?, brain?, model? }
     Returns: { run_id, svc_run_id, status }
     """
-    token = config.get("agent_service_token", "")
-    if token:
-        auth = request.headers.get("authorization", "")
-        if not auth.startswith("Bearer ") or auth[7:] != token:
-            raise HTTPException(status_code=401, detail="Unauthorized")
+    check_service_token(request, config.get("agent_service_token", ""))
 
     agent_type = (body.get("agent_type") or "research").strip()
     subject    = (body.get("subject") or "").strip()
@@ -857,7 +888,7 @@ async def internal_trigger_run(body: dict, request: Request):
         raise HTTPException(status_code=404, detail="unknown org_id")
 
     if not task:
-        task = _RESEARCH_TASK_TEMPLATE.format(subject=subject)
+        task = _default_task(agent_type, subject)
 
     db_run_id = await db_module.create_agent_run(
         org_id=org_id,
@@ -921,8 +952,11 @@ async def _handle_product_research_callback(org_id: int, svc_run_id, company_nam
             from routers.pipeline import _call_pipeline_brain  # lazy import — avoid circular at module load
             prompt = _PRODUCT_EXTRACTION_PROMPT.format(document_content=doc["content"][:8000], requested_line="")
             loop = asyncio.get_event_loop()
-            raw = await loop.run_in_executor(None, _call_pipeline_brain, prompt)
+            await llm.ensure_org_overlay(org_id)
+            raw = await loop.run_in_executor(None, _call_pipeline_brain, prompt, org_id)
             raw = _re.sub(r'```\w*\n?', '', raw).strip()
+            if not raw:
+                logger.warning("product_research callback: the model returned nothing for the product list (org %d)", org_id)
             try:
                 m = _re.search(r'\{.*\}', raw, flags=_re.DOTALL)
                 if m:
@@ -1174,108 +1208,115 @@ async def _handle_product_deep_research_callback(org_id: int, svc_run_id, compan
             pass
 
 
-async def _handle_pain_point_callback(
-    org_id: int, svc_run_id, client_name: str, pi_brain: str, pi_model: str
-) -> None:
-    """After Hermes pain_point_research: read findings, build product catalog, fire Pi match_synthesis."""
+async def _hiring_signals_block(org_id: int, client_name: str) -> str:
+    """Open positions from the jobs scan — a relevant open role is strong evidence
+    of an active initiative, so the match input names them explicitly."""
     try:
-        # Collect pain point findings for this client (recent, limited to keep context manageable)
         async with db_module._pool.acquire() as conn:
-            findings = await conn.fetch(
-                """
-                SELECT d.content, d.metadata->>'source_url' AS source_url FROM documents d
-                JOIN document_links dl ON dl.document_id = d.id AND dl.entity_type = 'client'
-                JOIN clients c ON c.id = dl.entity_id
-                WHERE d.org_id = $1 AND c.name ILIKE $2
-                  AND d.type IN ('finding', 'research', 'osint')
-                ORDER BY d.created_at DESC
-                LIMIT 40
-                """,
+            jrow = await conn.fetchrow(
+                """SELECT d.metadata FROM documents d
+                   JOIN document_links dl ON dl.document_id = d.id AND dl.entity_type = 'client'
+                   JOIN clients c ON c.id = dl.entity_id
+                   WHERE d.org_id = $1 AND c.name ILIKE $2 AND d.type = 'jobs'
+                   ORDER BY d.updated_at DESC LIMIT 1""",
                 org_id, client_name,
             )
+        jmeta = (jrow["metadata"] if jrow else None) or {}
+        if isinstance(jmeta, str):
+            jmeta = json.loads(jmeta)
+        needs = jmeta.get("inferred_needs") or []
+        positions = jmeta.get("positions") or []
+        if not (needs or positions):
+            return ""
+        parts = [
+            "OPEN POSITIONS / HIRING SIGNALS (what " + client_name + " is actively hiring "
+            "for — a relevant open IT/management role is strong evidence of an active "
+            "initiative; weigh these in your fit scores and cite them where they support a fit):"
+        ]
+        if needs:
+            parts.append("Likely needs: " + "; ".join(str(n) for n in needs[:6]))
+        if positions:
+            roles = ", ".join(
+                (p.get("title", "") + (f" ({p.get('team')})" if p.get("team") else ""))
+                for p in positions[:12] if p.get("title")
+            )
+            parts.append("Open roles: " + roles)
+        if jmeta.get("careers_url"):
+            parts.append("Source: " + jmeta["careers_url"])
+        return "\n".join(parts) + "\n\n"
+    except Exception as exc:
+        logger.warning("match: hiring-signals block failed for '%s': %s", client_name, exc)
+        return ""
 
-        def _fmt_finding(r) -> str:
-            text = (r["content"] or "")[:1200]
-            url = (r["source_url"] or "").strip()
-            # Append source URL on its own line if it isn't already in the text
-            if url and url not in text:
-                text += f"\nSource: {url}"
-            return text
 
-        pain_point_summary = "\n\n---\n\n".join(
-            _fmt_finding(r) for r in findings if r["content"]
-        ) or f"No specific findings in the knowledge base for {client_name}. Use your general knowledge of this company's industry challenges."
+async def _set_match_state(org_id: int, client_name: str, patch: dict) -> None:
+    try:
+        async with db_module._pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE clients SET metadata = metadata || $2 WHERE org_id = $1 AND name ILIKE $3",
+                org_id, patch, client_name,
+            )
+    except Exception as exc:
+        logger.warning("match: could not update match state for '%s': %s", client_name, exc)
 
-        # Seller's product catalog for the MATCH — FOCUS products only (fall back
-        # to all only when the org has no focus products). Non-focus products
-        # (e.g. WatsonX) must never be matched/scored.
-        products = await _fetch_match_products(org_id)
-        if not products:
-            # Don't silently abort — log and produce a best-effort report with no products
-            logger.warning("_handle_pain_point_callback: no products for org %d — synthesising with placeholder", org_id)
-        product_list = _format_match_product_catalog(products)
 
-        # Open-positions / hiring signals (from the jobs scan) — relevant open
-        # roles are strong evidence of an active initiative, so surface them
-        # explicitly in the match input.
-        hiring_signals = ""
-        try:
-            async with db_module._pool.acquire() as conn:
-                jrow = await conn.fetchrow(
-                    """SELECT d.metadata FROM documents d
-                       JOIN document_links dl ON dl.document_id = d.id AND dl.entity_type = 'client'
-                       JOIN clients c ON c.id = dl.entity_id
-                       WHERE d.org_id = $1 AND c.name ILIKE $2 AND d.type = 'jobs'
-                       ORDER BY d.updated_at DESC LIMIT 1""",
-                    org_id, client_name,
-                )
-            jmeta = (jrow["metadata"] if jrow else None) or {}
-            if isinstance(jmeta, str):
-                jmeta = json.loads(jmeta)
-            needs = jmeta.get("inferred_needs") or []
-            positions = jmeta.get("positions") or []
-            if needs or positions:
-                parts = [
-                    "OPEN POSITIONS / HIRING SIGNALS (what " + client_name + " is actively hiring "
-                    "for — a relevant open IT/management role is strong evidence of an active "
-                    "initiative; weigh these in your fit scores and cite them where they support a fit):"
-                ]
-                if needs:
-                    parts.append("Likely needs: " + "; ".join(str(n) for n in needs[:6]))
-                if positions:
-                    roles = ", ".join(
-                        (p.get("title", "") + (f" ({p.get('team')})" if p.get("team") else ""))
-                        for p in positions[:12] if p.get("title")
-                    )
-                    parts.append("Open roles: " + roles)
-                if jmeta.get("careers_url"):
-                    parts.append("Source: " + jmeta["careers_url"])
-                hiring_signals = "\n".join(parts) + "\n\n"
-        except Exception as exc:
-            logger.warning("match synthesis: hiring-signals block failed for '%s': %s", client_name, exc)
+async def build_match_task(org_id: int, client: dict) -> tuple[str, dict]:
+    """The match task for one client, written from what is on file about it.
+    Returns (task, evidence) — evidence carries the counts the caller checks."""
+    import matching
+    from datetime import date as _date
+    products = await _fetch_match_products(org_id)
+    if not products:
+        logger.warning("match: no products for org %d — synthesising with placeholder", org_id)
+    seller = None
+    try:
+        seller = await db_module.get_seller_company(org_id)
+    except Exception:
+        pass
+    seller_words = tuple(re.findall(r"[a-z0-9]+", ((seller or {}).get("name") or "").lower()))
+    evidence = await matching.build_match_evidence(db_module, org_id, client, products, seller_words)
+    task = _MATCH_SYNTHESIS_TEMPLATE.format(
+        client_name=client["name"],
+        product_list=_format_match_product_catalog(products),
+        evidence=evidence["text"] or "(nothing on file)",
+        hiring_signals=await _hiring_signals_block(org_id, client["name"]),
+        today_date=_date.today().isoformat(),
+    )
+    return task, evidence
 
-        from datetime import date as _date
-        today_date = _date.today().isoformat()
-        task = _MATCH_SYNTHESIS_TEMPLATE.format(
-            client_name=client_name,
-            product_list=product_list,
-            pain_point_summary=pain_point_summary,
-            hiring_signals=hiring_signals,
-            today_date=today_date,
-        )
 
-        # Get Pi URL for synthesis
+async def fire_match_from_knowledge(
+    org_id: int,
+    client_name: str,
+    trigger_type: str = "auto",
+    triggered_by: Optional[int] = None,
+    pi_brain: Optional[str] = None,
+    pi_model: Optional[str] = None,
+) -> Optional[dict]:
+    """Write the product-client match from the client's stored documents — one
+    model call, no web research. Returns None when nothing is on file yet (the
+    caller decides whether to research first)."""
+    client = await db_module.get_client(org_id, client_name)
+    if not client:
+        return None
+    client_name = client["name"]
+    try:
+        task, evidence = await build_match_task(org_id, client)
+        if not evidence["evidence_count"] and not evidence["report_count"]:
+            return None
+
+        pi_brain = pi_brain or config.get("match_brain", "openrouter")
+        pi_model = pi_model or config.get("match_model", "deepseek/deepseek-v4-pro")
         pi_url = config.get("agent_service_url_pi", config.get("agent_service_url", "http://localhost:8001"))
         server_url = config.get("server_url", "http://host.docker.internal:8000")
 
         run_id = await db_module.create_agent_run(
             org_id=org_id,
             agent_type="match_synthesis",
-            task=task[:500],
-            trigger_type="auto",
-            triggered_by=None,
+            task=f"Match: {client_name}",
+            trigger_type=trigger_type,
+            triggered_by=triggered_by,
         )
-
         payload = {
             "task": task,
             "agent_type": "match_synthesis",
@@ -1286,7 +1327,6 @@ async def _handle_pain_point_callback(
             "subject": client_name,
             "callback_url": f"{server_url}/api/agents/callback",
         }
-
         svc_token = config.get("agent_service_token", "")
         svc_headers = {"Authorization": f"Bearer {svc_token}"} if svc_token else {}
 
@@ -1298,25 +1338,37 @@ async def _handle_pain_point_callback(
 
         await db_module.update_agent_run(
             run_id, "running",
-            output={"service_run_id": svc_id, "service_url": pi_url},
+            output={"service_run_id": svc_id, "service_url": pi_url, "subject": client_name,
+                    "evidence_documents": evidence["evidence_count"],
+                    "reports_used": evidence["report_count"]},
         )
+        await _set_match_state(org_id, client_name,
+                               {"match_status": "researching", "match_run_id": str(run_id), "match_error": None})
         asyncio.create_task(_watch_agent_service_run(run_id, pi_url, svc_id, subject=client_name))
-        logger.info("_handle_pain_point_callback: fired match_synthesis run %s for client=%s", svc_id, client_name)
-
+        logger.info("match: fired match_synthesis run %s for client=%s from %d stored documents + %d reports",
+                    svc_id, client_name, evidence["evidence_count"], evidence["report_count"])
+        return {"run_id": run_id, "svc_run_id": svc_id, **{k: evidence[k] for k in ("evidence_count", "report_count")}}
     except Exception as exc:
-        logger.error("_handle_pain_point_callback failed: %s", exc, exc_info=True)
-        # Surface failure in the UI — otherwise client stays stuck at 'researching' forever
-        try:
-            async with db_module._pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE clients SET metadata = metadata || $2 "
-                    "WHERE org_id = $1 AND name ILIKE $3",
-                    org_id,
-                    {"match_status": "failed", "match_error": f"Synthesis setup failed: {exc}"},
-                    client_name,
-                )
-        except Exception:
-            pass
+        logger.error("fire_match_from_knowledge failed for '%s': %s", client_name, exc, exc_info=True)
+        # Surface failure in the UI — otherwise the client stays stuck at 'researching'
+        await _set_match_state(org_id, client_name,
+                               {"match_status": "failed", "match_error": f"Match could not be started: {exc}"})
+        raise
+
+
+async def _handle_pain_point_callback(
+    org_id: int, svc_run_id, client_name: str, pi_brain: str, pi_model: str
+) -> None:
+    """After the optional deep pain-point research: its findings are on file now,
+    so the match is written the same way as always — from the knowledge base."""
+    try:
+        fired = await fire_match_from_knowledge(org_id, client_name, pi_brain=pi_brain, pi_model=pi_model)
+        if fired is None:
+            await _set_match_state(org_id, client_name, {
+                "match_status": "failed",
+                "match_error": "The research left nothing on file to match against."})
+    except Exception as exc:
+        logger.error("_handle_pain_point_callback failed: %s", exc)
 
 
 async def _handle_match_synthesis_callback(org_id: int, svc_run_id, client_name: str) -> None:
@@ -1340,6 +1392,18 @@ async def _handle_match_synthesis_callback(org_id: int, svc_run_id, client_name:
         from datetime import datetime, timezone as _tz
         now_iso = datetime.now(_tz.utc).isoformat()
 
+        # The title carries the date the report was written. The model sometimes
+        # typed a different one, so the server sets it.
+        if doc:
+            try:
+                async with db_module._pool.acquire() as conn:
+                    await conn.execute(
+                        "UPDATE documents SET title = $3 WHERE org_id = $1 AND id = $2",
+                        org_id, doc["id"], f"Match: {client_name} — {now_iso[:10]}",
+                    )
+            except Exception as title_exc:
+                logger.warning("match: could not set the report title for '%s': %s", client_name, title_exc)
+
         # Update client metadata
         async with db_module._pool.acquire() as conn:
             await conn.execute(
@@ -1359,6 +1423,13 @@ async def _handle_match_synthesis_callback(org_id: int, svc_run_id, client_name:
 
         logger.info("_handle_match_synthesis_callback: match_status=done for client=%s org=%d", client_name, org_id)
 
+        # New fit scores change who is worth contacting: rebuild the owners' Today queue.
+        try:
+            from routers.today import refresh_queues_for_client
+            await refresh_queues_for_client(org_id, client_name)
+        except Exception as nba_exc:
+            logger.warning("match: Today queue not refreshed for '%s': %s", client_name, nba_exc)
+
         try:
             import notifications as _notify
             await _notify.notify_org(org_id,
@@ -1372,9 +1443,159 @@ async def _handle_match_synthesis_callback(org_id: int, svc_run_id, client_name:
         logger.error("_handle_match_synthesis_callback failed: %s", exc, exc_info=True)
 
 
+_CLIENT_PROFILE_PROMPT = (
+    "From the research text about the company {client_name} below, extract a small profile.\n"
+    'Return JSON only: {{"industry": "one standard category (Automotive, Software/SaaS, Healthcare, '
+    'Financial Services, Manufacturing, Retail, Logistics, Aviation, Consulting, Energy, Telecoms, Media, '
+    'Public Sector, …) or null", "website": "official website URL or null", "hq": "City, Country or null", '
+    '"employees": "headcount as written in the text or null", '
+    '"people": [{{"name": "full name", "role": "role or title as stated"}}]}}\n'
+    "people: only individuals who work at {client_name} and are named WITH a role in the text — the "
+    "executives and whoever owns technology, IT and purchasing. At most 8. Copy names exactly; never "
+    "invent or complete a name. Use null or an empty list for anything the text does not state.\n"
+    "Return ONLY valid JSON. No markdown, no explanation, no code fences.\n\nText:\n{text}"
+)
+
+
+def parse_client_profile(raw: str, source_text: str) -> dict:
+    """The model's profile JSON, reduced to what the source text supports:
+    a person is kept only when the name is written in the text itself."""
+    try:
+        m = re.search(r"\{.*\}", re.sub(r"```\w*\n?", "", raw or ""), flags=re.DOTALL)
+        data = json.loads(m.group(0)) if m else {}
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    haystack = re.sub(r"\s+", " ", source_text or "").lower()
+    profile: dict = {"people": []}
+    for field, limit in (("industry", 60), ("website", 200), ("hq", 80), ("employees", 40)):
+        value = data.get(field)
+        if isinstance(value, (str, int)) and str(value).strip().lower() not in ("", "null", "none", "unknown", "n/a"):
+            profile[field] = str(value).strip()[:limit]
+    if profile.get("website") and not re.match(r"https?://", profile["website"]):
+        profile.pop("website")
+    seen = set()
+    for person in (data.get("people") or [])[:8]:
+        if not isinstance(person, dict):
+            continue
+        name = re.sub(r"\s+", " ", str(person.get("name") or "")).strip()
+        role = re.sub(r"\s+", " ", str(person.get("role") or "")).strip()[:120]
+        if not (2 <= len(name.split()) <= 5) or len(name) > 60 or name.lower() in seen:
+            continue
+        if name.lower() not in haystack:
+            continue                        # not in the text: do not create a person from a guess
+        seen.add(name.lower())
+        profile["people"].append({"name": name, "role": role})
+    return profile
+
+
+async def _fill_client_profile(org_id: int, client: dict, reports: list) -> dict:
+    """Industry, website, headquarters and the named decision-makers, read from
+    the reports that are already on file — one small model call, no research.
+    Fields a user has filled in are never overwritten; a person becomes a
+    contact only when the report names them."""
+    text = "\n\n".join((r.get("content") or "")[:7000] for r in reports)
+    if not text.strip():
+        return {}
+    from routers.pipeline import _call_pipeline_brain   # lazy import — avoid circular at module load
+    await llm.ensure_org_overlay(org_id)
+    loop = asyncio.get_event_loop()
+    prompt = _CLIENT_PROFILE_PROMPT.format(client_name=client["name"], text=text)
+    raw = await loop.run_in_executor(None, _call_pipeline_brain, prompt, org_id)
+    profile = parse_client_profile(raw or "", text)
+
+    meta = client.get("metadata") or {}
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = {}
+    patch = {f: profile[f] for f in ("industry", "website", "hq", "employees")
+             if profile.get(f) and not str(meta.get(f) or "").strip()}
+    if patch:
+        await db_module.update_client_metadata(org_id, client["name"], patch)
+
+    source_doc = next((r.get("id") for r in reports if r.get("type") == "research"), None)
+    created = 0
+    for person in profile["people"]:
+        if await db_module.get_contact(org_id, person["name"]):
+            continue                        # known already — leave the user's record alone
+        await db_module.upsert_contact(
+            org_id=org_id, name=person["name"],
+            metadata={"role": person["role"], "company": client["name"],
+                      "source": "research", "source_doc_id": source_doc},
+            embedding=[], client_id=int(client["id"]), meeting=False,
+        )
+        created += 1
+    logger.info("client profile for '%s': set %s, %d contact(s) added",
+                client["name"], sorted(patch) or "nothing", created)
+    return {"fields": sorted(patch), "contacts_added": created}
+
+
+# Clients whose summary/news runs are finishing: one waiter per client collects
+# them, so the brief and the match are written once, from both reports.
+_brief_match_waiting: set = set()
+_SIBLING_WAIT_S = 75 * 60        # a run is stopped after an hour; then give up waiting
+_SIBLING_POLL_S = 15
+
+
+async def _client_runs_active(org_id: int, client_name: str, agent_types: tuple) -> int:
+    """Summary/news runs for this client that have not finished yet (each run once)."""
+    async with db_module._pool.acquire() as conn:
+        return int(await conn.fetchval(
+            f"""SELECT COUNT(*) FROM agent_runs r
+                WHERE r.org_id = $1 AND r.agent_type = ANY($2::text[])
+                  AND r.status IN ('pending', 'running')
+                  AND r.created_at > NOW() - INTERVAL '2 hours'
+                  AND (r.task ILIKE $3 OR r.output->>'subject' ILIKE $4)
+                  AND {db_module._NOT_MIRROR_RUN}""",
+            org_id, list(agent_types), f"%{client_name}%", client_name,
+        ) or 0)
+
+
 async def _brief_then_match(org_id: int, client_name: str) -> None:
-    """After research/osint: brief, then scan open positions (so hiring-derived
-    needs are on file), then fire pain_point_research → match."""
+    """After the summary and the news run: write the brief, scan open positions
+    (so hiring-derived needs are on file), fill in industry and contacts, then
+    match the products against what is on file.
+
+    A new client gets two runs that finish minutes apart. The first to finish
+    waits here for the other, so the brief is written once, from both reports,
+    instead of from half the material."""
+    key = (org_id, client_name.lower())
+    if key in _brief_match_waiting:
+        return                              # the waiter for this client covers this run too
+    _brief_match_waiting.add(key)
+    try:
+        waited = 0
+        while waited < _SIBLING_WAIT_S:
+            try:
+                if not await _client_runs_active(org_id, client_name, ("research", "osint")):
+                    break
+            except Exception as exc:
+                logger.warning("_brief_then_match: could not check sibling runs for '%s': %s", client_name, exc)
+                break
+            await asyncio.sleep(_SIBLING_POLL_S)
+            waited += _SIBLING_POLL_S
+    finally:
+        _brief_match_waiting.discard(key)
+
+    client = await db_module.get_client(org_id, client_name)
+    if not client:
+        return
+    try:
+        import matching
+        reports = await db_module.latest_client_docs(org_id, int(client["id"]), matching.REPORT_TYPES)
+    except Exception:
+        reports = []
+    if not reports:
+        logger.info("_brief_then_match: no summary or news report on file for '%s' — nothing to brief", client_name)
+        return
+
+    try:
+        await _fill_client_profile(org_id, client, reports)
+    except Exception as exc:
+        logger.warning("_brief_then_match: profile step failed for '%s': %s", client_name, exc)
     try:
         from routers.knowledge import _auto_generate_brief
         await _auto_generate_brief(org_id, client_name)
@@ -1384,26 +1605,23 @@ async def _brief_then_match(org_id: int, client_name: str) -> None:
     # so the inferred needs (written as findings) feed the product-fit synthesis.
     try:
         from routers.pipeline import _scan_client_jobs
-        client = await db_module.get_client(org_id, client_name)
-        if client:
-            await _scan_client_jobs(org_id, client)
+        await _scan_client_jobs(org_id, client)
     except Exception as exc:
         logger.warning("_brief_then_match: jobs scan failed for '%s': %s", client_name, exc)
-    await _maybe_trigger_pain_point_research(org_id, client_name)
+    await _maybe_match_from_knowledge(org_id, client_name)
 
 
-async def _maybe_trigger_pain_point_research(org_id: int, client_name: str) -> None:
-    """Auto-mode: after research/osint completes, queue pain_point_research if products exist and no recent match."""
+async def _maybe_match_from_knowledge(org_id: int, client_name: str) -> None:
+    """Auto-mode: after the client's research, match the seller's products against
+    what is on file — unless there are no products, a match is already being
+    written, or the last report is less than a week old."""
     try:
-        # Check org has products
         products = await db_module.list_products(org_id)
         if not products:
             return
 
-        # Check for recent match report (within 7 days)
         from datetime import datetime, timezone as _tz, timedelta
         cutoff = datetime.now(_tz.utc) - timedelta(days=7)
-
         async with db_module._pool.acquire() as conn:
             recent = await conn.fetchrow(
                 """
@@ -1416,85 +1634,19 @@ async def _maybe_trigger_pain_point_research(org_id: int, client_name: str) -> N
                 """,
                 org_id, client_name, cutoff,
             )
-
         if recent:
-            logger.debug("_maybe_trigger_pain_point_research: skipping %s — match report < 7 days old", client_name)
+            logger.debug("match: skipping %s — match report < 7 days old", client_name)
             return
-
-        # Also check for an in-progress pain_point_research run
-        async with db_module._pool.acquire() as conn:
-            in_progress = await conn.fetchrow(
-                """
-                SELECT id FROM agent_runs
-                WHERE org_id = $1 AND agent_type = 'pain_point_research'
-                  AND status IN ('pending', 'running')
-                  AND task ILIKE $2
-                LIMIT 1
-                """,
-                org_id, f"%{client_name}%",
-            )
-
-        if in_progress:
-            logger.debug("_maybe_trigger_pain_point_research: skipping %s — already running", client_name)
+        if await _client_runs_active(org_id, client_name, ("match_synthesis", "pain_point_research")):
+            logger.debug("match: skipping %s — already running", client_name)
             return
-
-        hermes_brain = config.get("match_brain", config.get("research_brain", "openrouter"))
-        hermes_model = config.get("match_research_model", config.get("research_model", "deepseek/deepseek-v4-flash"))
-        pi_url = config.get("agent_service_url_pi", "http://localhost:8001")
-
-        task = _PAIN_POINT_RESEARCH_TEMPLATE.format(client_name=client_name)
-
-        run_id = await db_module.create_agent_run(
-            org_id=org_id,
-            agent_type="pain_point_research",
-            task=task[:500],
-            trigger_type="auto",
-            triggered_by=None,
-        )
-
-        payload = {
-            "task": task,
-            "agent_type": "pain_point_research",
-            "org_id": org_id,
-            "provider": llm.provider_for_brain(hermes_brain),
-            "brain": hermes_brain,
-            "model": hermes_model,
-            "subject": client_name,
-            "callback_url": f"{config.get('server_url', 'http://host.docker.internal:8000')}/api/agents/callback",
-        }
-
-        svc_token = config.get("agent_service_token", "")
-        svc_headers = {"Authorization": f"Bearer {svc_token}"} if svc_token else {}
-
-        async with httpx.AsyncClient(timeout=30) as client_http:
-            resp = await client_http.post(f"{pi_url}/runs", json=payload, headers=svc_headers)
-            resp.raise_for_status()
-            data = resp.json()
-            svc_id = data.get("run_id") or data.get("id")
-
-        await db_module.update_agent_run(
-            run_id, "running",
-            output={"service_run_id": svc_id, "service_url": pi_url},
-        )
-
-        # Mirror what match.py does: mark the client as researching so the Match page shows progress
-        try:
-            async with db_module._pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE clients SET metadata = metadata || $2 "
-                    "WHERE org_id = $1 AND name ILIKE $3",
-                    org_id,
-                    {"match_status": "researching", "match_run_id": str(run_id), "match_error": None},
-                    client_name,
-                )
-        except Exception as meta_exc:
-            logger.warning("_maybe_trigger_pain_point_research: could not update match_status: %s", meta_exc)
-
-        asyncio.create_task(_watch_agent_service_run(run_id, pi_url, svc_id, subject=client_name))
-        logger.info("_maybe_trigger_pain_point_research: fired pain_point_research run %s for client=%s", svc_id, client_name)
-
+        await fire_match_from_knowledge(org_id, client_name)
     except Exception as exc:
-        logger.error("_maybe_trigger_pain_point_research failed: %s", exc, exc_info=True)
+        logger.error("_maybe_match_from_knowledge failed: %s", exc, exc_info=True)
+
+
+# Former name, from when the match began with its own web-research run.
+_maybe_trigger_pain_point_research = _maybe_match_from_knowledge
 
 
 @router.post("/api/agents/system/run")

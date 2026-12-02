@@ -2,6 +2,9 @@ import { Type } from '@sinclair/typebox';
 import * as db from './db.js';
 import { config } from './config.js';
 import { webSearch, fetchPage, fetchPageBrowser, fetchPageCamofox } from './search.js';
+import { linkedinJobRead, linkedinJobs, reachEnabled, renderReachResult, sameCompany } from './reach.js';
+import { isStubReport, ensureSourcesSection } from './sources.js';
+import { SiteMemory } from './sitememory.js';
 
 // AgentTool shape as defined by @earendil-works/pi-agent-core
 export interface ToolResult {
@@ -50,22 +53,34 @@ export function buildTools(
   // the final osint/research report so article links are never lost when the
   // model writes prose-only citations.
   const fetchedUrls: string[] = [];
+  // sites that returned nothing readable in this run are not asked again (sitememory.ts)
+  const siteMemory = new SiteMemory();
+  // A final report that is only a heading is sent back to the model once: a run
+  // that read dozens of pages used to end with a title, a date line and nothing else.
+  let stubReportReturned = false;
 
   const searchKb: AgentTool = {
     name: 'search_kb',
     label: 'Search Knowledge Base',
-    description: 'Hybrid semantic + full-text search across the knowledge base. Use this first to find existing documents, client profiles, and research.',
+    description: 'Hybrid semantic + full-text search across the knowledge base. Use this first to find existing documents, client profiles, and research. Pass client to search only what is on file about that one client.',
     parameters: Type.Object({
       query: Type.String({ description: 'Search query' }),
       top_k: Type.Optional(Type.Number({ description: 'Max results (default 5)' })),
+      client: Type.Optional(Type.String({ description: 'Client name: search only the documents linked to this client' })),
     }),
     execute: async (_id, params) => {
-      const p = params as { query: string; top_k?: number };
-      const results = await db.searchKb(orgId, p.query, Math.min(p.top_k ?? 5, 10));
+      const p = params as { query: string; top_k?: number; client?: string };
+      const topK = Math.min(p.top_k ?? 5, 10);
+      const results = p.client?.trim()
+        ? await db.searchClientKb(orgId, p.client.trim(), p.query, topK)
+        : await db.searchKb(orgId, p.query, topK);
       // Cap per-result content — full documents here were the main chat token
       // burner (5 full docs per search × several searches per answer)
       const text = results.length
-        ? results.map(r => `[${r.type}] ${r.title}\n${r.content.slice(0, 600)}${r.content.length > 600 ? ' …' : ''}\n`).join('\n---\n')
+        ? results.map(r => {
+            const url = String((r.metadata as Record<string, unknown>)?.source_url ?? '');
+            return `[${r.type}] ${r.title}\n${r.content.slice(0, 600)}${r.content.length > 600 ? ' …' : ''}\n${url ? `Source: ${url}\n` : ''}`;
+          }).join('\n---\n')
         : '(no results)';
       log('search_kb', p, text);
       if (sourcesAcc) {
@@ -152,6 +167,11 @@ export function buildTools(
     }),
     execute: async (_id, params) => {
       const p = params as { url: string };
+      const skip = siteMemory.skipReason(p.url);
+      if (skip) {
+        log('fetch_page', p, skip);
+        return { content: [{ type: 'text', text: skip }], details: { url: p.url, chars: 0, skipped: true } };
+      }
       // Prefer Camofox when configured (research/osint benchmark variant), else browser service, else plain.
       // Each stage already falls back internally (camofox → browser-service → plain fetch,
       // see search.ts); this outer guard makes the tool itself unthrowable — if the whole
@@ -166,6 +186,7 @@ export function buildTools(
         text = await fetchPage(p.url);
       }
       log('fetch_page', p, text);
+      siteMemory.record(p.url, text);
       // Remember pages that returned real content so the final report can list them.
       if (text && text.length > 80 && p.url?.startsWith('http') && !fetchedUrls.includes(p.url)) {
         fetchedUrls.push(p.url);
@@ -227,6 +248,15 @@ export function buildTools(
         // fetch pages, fall back to the most recently fetched one so the
         // "Read article" link isn't lost. Final reports keep their own ## Sources.
         const isFinalDoc = p.type === 'osint' || p.type === 'research' || p.type === 'match_report';
+        const didWork = toolCallLog.length >= 10 || p.type === 'match_report';
+        if (isFinalDoc && didWork && !stubReportReturned && isStubReport(p.content)) {
+          stubReportReturned = true;
+          const msg = `Not saved: this ${p.type} report is only ${p.content.trim().length} characters long — `
+            + 'a heading, not a report. Call write_document again with the COMPLETE report in content: '
+            + 'every section your task asks for, then ## Sources.';
+          log('write_document_returned', { type: p.type, title: p.title }, msg);
+          return { content: [{ type: 'text', text: msg }], details: {} };
+        }
         let sourceUrl = p.source_url ?? '';
         if (!sourceUrl && !isFinalDoc && fetchedUrls.length) {
           sourceUrl = fetchedUrls[fetchedUrls.length - 1];
@@ -241,6 +271,10 @@ export function buildTools(
         if (p.industry) metadata.industry = p.industry;
         if (typeof p.relevance_score === 'number') metadata.relevance_score = p.relevance_score;
         if (p.signal_type) metadata.signal_type = p.signal_type;
+
+        // Project rule, enforced here rather than left to the prompt: every
+        // agent-written document has a "## Sources" section (sources.ts).
+        content = ensureSourcesSection(content, sourceUrl);
 
         const docId = await db.writeDocument({
           orgId,
@@ -820,6 +854,59 @@ export function buildTools(
     },
   };
 
+  // -- LinkedIn job listings (reach.ts) — public postings only, no account ---
+
+  const linkedinJobsTool: AgentTool = {
+    name: 'linkedin_jobs',
+    label: 'LinkedIn Job Listings',
+    description: 'List a company\'s open positions from LinkedIn\'s public job listings. '
+      + 'Use it for hiring signals: which roles a company is staffing up (cloud, security, data, compliance, sales …) '
+      + 'shows where it is investing. Returns title, location, posting date and URL per job. '
+      + 'Only postings by that company are returned. Follow up with linkedin_job on the interesting ones.',
+    parameters: Type.Object({
+      company: Type.String({ description: 'Company name exactly as known, e.g. "Siemens AG"' }),
+      keywords: Type.Optional(Type.String({ description: 'Narrow to a function or technology, e.g. "cloud", "SAP", "compliance"' })),
+      location: Type.Optional(Type.String({ description: 'City or country, e.g. "Germany"' })),
+      limit: Type.Optional(Type.Number({ description: 'Max postings (default 10, max 25)' })),
+    }),
+    execute: async (_id, params) => {
+      const p = params as { company: string; keywords?: string; location?: string; limit?: number };
+      const result = await linkedinJobs(p);
+      const text = renderReachResult(result);
+      log('linkedin_jobs', p, text);
+      return { content: [{ type: 'text', text }], details: { backend: result.backend, count: result.items.length, attempts: result.meta.attempts } };
+    },
+  };
+
+  const linkedinJobTool: AgentTool = {
+    name: 'linkedin_job',
+    label: 'Read LinkedIn Job Posting',
+    description: 'Read one LinkedIn job posting in full (description, seniority, function). '
+      + 'Pass a linkedin.com/jobs/view/… URL from linkedin_jobs. The description names the tools, '
+      + 'systems and problems the team works with — cite the posting URL as the source.',
+    parameters: Type.Object({
+      url: Type.String({ description: 'A linkedin.com/jobs/view/<id> URL' }),
+    }),
+    execute: async (_id, params) => {
+      const p = params as { url: string };
+      const result = await linkedinJobRead(p.url);
+      let text = renderReachResult(result);
+      // A posting can turn up for a company search without being that company's
+      // (a supplier's or partner's role that mentions it). Say so, in the result
+      // the model reads, so it is not written up as the client's own hiring.
+      const employer = result.items[0]?.author ?? '';
+      const client = subject.replace(/\s*\[.*?\]\s*$/, '').trim();
+      if (result.ok && employer && client && !sameCompany(client, employer)) {
+        text = `NOTE: this posting is by ${employer}, not by ${client}. Do not report it as ${client}'s own hiring.\n\n${text}`;
+      }
+      log('linkedin_job', p, text);
+      // a posting that was actually read is a citable source for the final report
+      const readUrl = result.items[0]?.url;
+      if (result.ok && readUrl && !fetchedUrls.includes(readUrl)) fetchedUrls.push(readUrl);
+      return { content: [{ type: 'text', text }], details: { backend: result.backend, url: readUrl ?? p.url } };
+    },
+  };
+
   return [
     searchKb, getClient, searchClients, webSearchTool, fetchPageTool, writeDocument,
     listClientsTool, getRecentFindingsTool,
@@ -827,5 +914,6 @@ export function buildTools(
     triggerResearchTool, triggerRunTool, findPeopleTool, createTaskTool, getSystemStatusTool,
     getContactLogTool, getNbaQueueTool, draftOutreachTool,
     getDealsTool, updateDealStageTool, getClientTimelineTool,
+    ...(reachEnabled() ? [linkedinJobsTool, linkedinJobTool] : []),
   ];
 }

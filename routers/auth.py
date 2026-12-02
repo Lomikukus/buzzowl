@@ -5,6 +5,8 @@ All routes are under /api/auth/*. The current_user dependency is imported by oth
 routers that require authentication.
 """
 
+import hmac
+import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -26,8 +28,85 @@ router = APIRouter(prefix="/api/auth")
 
 
 # ---------------------------------------------------------------------------
+# Email as the sign-in name
+# ---------------------------------------------------------------------------
+
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def clean_email(raw) -> Optional[str]:
+    """Lower-cased email, None when blank; 400 when it is not shaped like one."""
+    email = str(raw or "").strip().lower()
+    if not email:
+        return None
+    if len(email) > 254 or not _EMAIL_RE.fullmatch(email):
+        raise HTTPException(status_code=400, detail="That does not look like an email address")
+    return email
+
+
+def is_ibm_email(email: Optional[str]) -> bool:
+    """True for an address at ibm.com or one of its subdomains (de.ibm.com)."""
+    domain = (email or "").strip().lower().rpartition("@")[2]
+    return domain == "ibm.com" or domain.endswith(".ibm.com")
+
+
+async def email_taken(org_id: int, email: Optional[str], exclude_user_id: Optional[int] = None) -> bool:
+    """Is this email already another account's sign-in name in the workspace?"""
+    if not email:
+        return False
+    hits = await db_module.get_users_by_email(org_id, email)
+    return any(u["id"] != exclude_user_id for u in hits)
+
+
+async def _username_for(org_id: int, email: str) -> str:
+    """A free username derived from the email, for accounts created with an email only."""
+    base = re.sub(r"[^a-z0-9]+", "-", email.split("@")[0].lower()).strip("-")[:40] or "user"
+    candidate, n = base, 1
+    while await db_module.get_user_by_username(org_id, candidate):
+        n += 1
+        candidate = f"{base}-{n}"
+    return candidate
+
+
+async def _login_candidates(org_id: int, identifier: str) -> list[dict]:
+    """Accounts an email or a username may sign in to. Both lookups count, so
+    nobody can lock a colleague out by taking their username as an email. An
+    email shared by two accounts identifies neither."""
+    found: list[dict] = []
+    if "@" in identifier:
+        hits = await db_module.get_users_by_email(org_id, identifier)
+        if len(hits) == 1:
+            found.append(hits[0])
+    by_name = await db_module.get_user_by_username(org_id, identifier)
+    if by_name and all(u["id"] != by_name["id"] for u in found):
+        found.append(by_name)
+    return found
+
+
+# ---------------------------------------------------------------------------
 # Dependency: resolve Bearer token → user row
 # ---------------------------------------------------------------------------
+
+def check_service_token(request: Request, token: str) -> None:
+    """Fail-closed check of the internal service token (`agent_service_token`).
+
+    Every endpoint the agent service calls back into uses this one check:
+      - token configured → require exactly `Authorization: Bearer {token}`
+      - token blank      → 401 ALWAYS, unless ALLOW_INSECURE_INTERNAL=1 (dev)
+    A blank token must never mean "open".
+    """
+    if not token:
+        if os.environ.get("ALLOW_INSECURE_INTERNAL", "") == "1":
+            return
+        raise HTTPException(
+            status_code=401,
+            detail="Internal APIs disabled: agent_service_token is not configured",
+        )
+    auth = request.headers.get("authorization", "")
+    supplied = auth[7:] if auth.startswith("Bearer ") else ""
+    if not supplied or not hmac.compare_digest(supplied.encode(), token.encode()):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
 
 async def current_user(request: Request, authorization: Optional[str] = Header(None)) -> dict:
     """FastAPI dependency. Validates Bearer token and returns the user row.
@@ -63,17 +142,46 @@ def _signup_open() -> bool:
     return bool((context_config().get("hosted") or {}).get("signup_enabled"))
 
 
+_PLATFORM_SETTING_MSG = (
+    "This setting applies to every organisation on this server and is managed by "
+    "its operator (config.yaml / .env). Use Settings › LLM for your own "
+    "organisation's providers."
+)
+
+
+async def require_platform_admin(user: dict) -> None:
+    """Guard for settings that are deployment-wide, not per-org: the `llm:` block
+    in config.yaml, values written to .env, the shared subscription logins.
+
+    An org admin is the right person only when the install has a single org and
+    no open signup — then the org admin *is* the operator. As soon as a second
+    org exists (or anyone can sign up), one tenant's admin must not be able to
+    re-route, read or disconnect every other tenant's LLM traffic: those
+    settings then belong to the operator, who has config.yaml and .env.
+    """
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    if _signup_open():
+        raise HTTPException(status_code=403, detail=_PLATFORM_SETTING_MSG)
+    orgs = await db_module.list_orgs() if DB_AVAILABLE else []
+    if len(orgs) > 1:      # same rule as context.shared_deployment()
+        raise HTTPException(status_code=403, detail=_PLATFORM_SETTING_MSG)
+
+
 @router.get("/signup-status")
 async def signup_status():
-    """Public: is self-service org creation open, and does login need a workspace slug?"""
+    """Public: is self-service org creation open, does login need a workspace
+    slug, and is this a fresh install that still has no account at all?"""
     single = None
+    first_run = False
     try:
         orgs = await db_module.list_orgs() if DB_AVAILABLE else []
         if len(orgs) == 1:
             single = orgs[0].get("slug")
+        first_run = DB_AVAILABLE and len(orgs) == 0
     except Exception:
         pass
-    return {"signup_enabled": _signup_open(), "single_org_slug": single}
+    return {"signup_enabled": _signup_open(), "single_org_slug": single, "first_run": first_run}
 
 
 @router.post("/register")
@@ -83,15 +191,15 @@ async def register(request: Request, body: dict):
     org_name         = body.get("org_name", "").strip()
     username         = body.get("username", "").strip()
     password         = body.get("password", "")
-    display_name     = body.get("display_name", username).strip()
-    email            = body.get("email", "").strip() or None
+    email            = clean_email(body.get("email"))
+    display_name     = (body.get("display_name") or username or (email or "").split("@")[0]).strip()
     registration_key = body.get("registration_key", "").strip()
     org_slug         = body.get("org_slug", "").strip() or re.sub(
         r"[^a-z0-9]+", "-", org_name.lower()
     ).strip("-")
 
-    if not all([org_name, org_slug, username, password]):
-        raise HTTPException(status_code=400, detail="org_name, username, and password are required")
+    if not all([org_name, org_slug, password]) or not (username or email):
+        raise HTTPException(status_code=400, detail="org_name, email (or username), and password are required")
     if not DB_AVAILABLE:
         raise HTTPException(status_code=503, detail="DB unavailable")
 
@@ -116,6 +224,8 @@ async def register(request: Request, body: dict):
 
     org = await db_module.create_org(org_name, org_slug)
     await db_module.seed_default_heartbeats(org["id"])
+    if not username:
+        username = await _username_for(org["id"], email)
     if registration_key:
         consumed = await db_module.consume_registration_key(registration_key, org["id"])
         if not consumed:
@@ -153,13 +263,14 @@ async def register(request: Request, body: dict):
 @router.post("/login")
 @_limit("10/minute")
 async def login(request: Request, body: dict):
-    """Authenticate with org slug + username + password; return a 30-day token."""
+    """Authenticate with email (or username) + password; return a 30-day token.
+    The workspace slug is only needed when the install has more than one."""
     org_slug = body.get("org_slug", "").strip()
-    username = body.get("username", "").strip()
+    username = (body.get("username") or body.get("email") or "").strip()
     password = body.get("password", "")
 
     if not all([username, password]):
-        raise HTTPException(status_code=400, detail="username and password are required")
+        raise HTTPException(status_code=400, detail="email and password are required")
     if not DB_AVAILABLE:
         raise HTTPException(status_code=503, detail="DB unavailable")
 
@@ -176,8 +287,9 @@ async def login(request: Request, body: dict):
     if not org:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    user = await db_module.get_user_by_username(org["id"], username)
-    if not user or not pwd_context.verify(password, user["password_hash"]):
+    user = next((u for u in await _login_candidates(org["id"], username)
+                 if pwd_context.verify(password, u["password_hash"])), None)
+    if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     token = secrets.token_urlsafe(32)
@@ -217,10 +329,24 @@ async def me(user: dict = Depends(current_user)):
             "id": user["id"], "username": user["username"],
             "display_name": user["display_name"], "role": user["role"],
             "ui_variant": user.get("ui_variant", "classic"),
+            "email": user.get("email") or None,
+            # the thank-you bar is for IBM colleagues only (navbar.js)
+            "thanks_banner": is_ibm_email(user.get("email")),
         },
         "org": {"id": user["org_id"], "name": user["org_name"], "slug": user["org_slug"],
                 **(await _org_flags(user["org_id"]))},
     }
+
+
+@router.patch("/me/email")
+@_limit("10/minute")
+async def set_my_email(request: Request, body: dict, user: dict = Depends(current_user)):
+    """The signed-in user sets the email they sign in with (blank clears it)."""
+    email = clean_email((body or {}).get("email"))
+    if await email_taken(user["org_id"], email, exclude_user_id=user["id"]):
+        raise HTTPException(status_code=409, detail="Another account in this workspace already uses that email")
+    await db_module.update_user_email(user["id"], user["org_id"], email)
+    return {"ok": True, "email": email, "thanks_banner": is_ibm_email(email)}
 
 
 async def _org_flags(org_id: int) -> dict:
@@ -509,10 +635,11 @@ async def accept_invite(request: Request, body: dict):
     invite_key   = body.get("invite_key", "").strip()
     username     = body.get("username", "").strip()
     password     = body.get("password", "")
-    display_name = body.get("display_name", username).strip()
+    email        = clean_email(body.get("email"))
+    display_name = (body.get("display_name") or username or (email or "").split("@")[0]).strip()
 
-    if not all([invite_key, username, password]):
-        raise HTTPException(status_code=400, detail="invite_key, username, and password are required")
+    if not all([invite_key, password]) or not (username or email):
+        raise HTTPException(status_code=400, detail="invite_key, email (or username), and password are required")
     if not DB_AVAILABLE:
         raise HTTPException(status_code=503, detail="DB unavailable")
 
@@ -527,6 +654,10 @@ async def accept_invite(request: Request, body: dict):
     if inv["expires_at"] and inv["expires_at"].replace(tzinfo=timezone.utc) <= now:
         raise HTTPException(status_code=400, detail=_invalid)
 
+    if await email_taken(inv["org_id"], email):
+        raise HTTPException(status_code=409, detail="An account with that email already exists in this workspace")
+    if not username:
+        username = await _username_for(inv["org_id"], email)
     existing = await db_module.get_user_by_username(inv["org_id"], username)
     if existing:
         raise HTTPException(status_code=409, detail=f"Username '{username}' already taken")
@@ -536,6 +667,7 @@ async def accept_invite(request: Request, body: dict):
         username=username,
         display_name=display_name,
         password_hash=pwd_context.hash(password),
+        email=email,
         role=inv["role"],
     )
     consumed = await db_module.consume_invitation(invite_key, new_user["id"])
@@ -564,14 +696,18 @@ async def invite_user(body: dict, user: dict = Depends(current_user)):
 
     username     = body.get("username", "").strip()
     password     = body.get("password", "")
-    display_name = body.get("display_name", username).strip()
-    email        = body.get("email", "").strip() or None
+    email        = clean_email(body.get("email"))
+    display_name = (body.get("display_name") or username or (email or "").split("@")[0]).strip()
     role         = body.get("role", "member").strip()
 
-    if not username or not password:
-        raise HTTPException(status_code=400, detail="username and password are required")
+    if not password or not (username or email):
+        raise HTTPException(status_code=400, detail="email (or username) and password are required")
     if role not in ("admin", "member"):
         raise HTTPException(status_code=400, detail="role must be 'admin' or 'member'")
+    if await email_taken(user["org_id"], email):
+        raise HTTPException(status_code=409, detail="An account with that email already exists in this workspace")
+    if not username:
+        username = await _username_for(user["org_id"], email)
 
     existing = await db_module.get_user_by_username(user["org_id"], username)
     if existing:

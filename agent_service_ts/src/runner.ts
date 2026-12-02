@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { runPiAgent } from './agent.js';
+import { MUST_WRITE_DOCUMENT, runPiAgent } from './agent.js';
 import { config, brainToProvider } from './config.js';
 
 export interface RunRequest {
@@ -177,6 +177,12 @@ async function executeRun(runId: number, body: RunRequest): Promise<void> {
       absolutePromise,
     ]);
 
+    // cancelRun() flips the status from another call stack; a run that was
+    // cancelled must not be reported as done just because the agent returned.
+    if ((state.status as RunStatus) === 'cancelled') {
+      throw new Error('cancelled by user');
+    }
+
     const output = {
       tool_calls_made: state.tool_calls.length,
       documents_written: state.tool_calls.filter(t => t.tool === 'write_document').length,
@@ -187,7 +193,11 @@ async function executeRun(runId: number, body: RunRequest): Promise<void> {
     // success: it cost tokens and left the knowledge base untouched. Report it
     // as failed so the UI says so and the follow-up chain (brief, matching)
     // does not run on nothing. agent.ts already nudged the model twice by here.
-    if (output.documents_written === 0 && output.tool_calls_made > 0) {
+    // The same holds for a run that never used a tool at all when its agent's
+    // job is a document (a match report that the model wrote as plain text and
+    // that was cut off at the output limit used to count as "done").
+    if (output.documents_written === 0
+        && (output.tool_calls_made > 0 || MUST_WRITE_DOCUMENT.has(state.agent_type))) {
       const msg = `run wrote no documents (${output.tool_calls_made} tool calls, ` +
         `${output.searches_made} searches) — the model never called write_document`;
       state.status = 'failed';

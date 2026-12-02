@@ -1,0 +1,24 @@
+# Never copied to a server by scripts/deploy-to-server.sh.
+# Secrets and data stay where they are: the server generates its own .env.
++ /.env.example
+/.env
+/.env.*
+/config.local.yaml
+/data/
+/north-info/
+/.claude/
+# Rebuilt or irrelevant on the server.
+/.git/
+/.venv/
+/camofox-browser/
+node_modules/
+/agent_service_ts/dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+/test-audio/
+*.wav
+*.mp3
+*.m4a
+*.dump

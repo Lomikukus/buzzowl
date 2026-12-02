@@ -20,6 +20,8 @@ from typing import Any, Callable, Optional
 
 import requests
 
+import netguard
+
 import db as _db
 
 logger = logging.getLogger("whisper.agents.tools")
@@ -156,12 +158,16 @@ def _ddg_search(query: str, n_results: int) -> list[dict]:
 
 
 def _http_fetch(url: str) -> str:
-    """Synchronous HTTP GET + text extraction. Run in executor."""
-    resp = requests.get(
+    """Synchronous HTTP GET + text extraction. Run in executor.
+
+    Public addresses only (netguard): the URL comes from an agent or a user, so
+    it must not reach localhost, the compose network or a metadata endpoint —
+    directly or through a redirect. Raises netguard.BlockedURLError otherwise.
+    """
+    resp = netguard.safe_requests_get(
         url,
         timeout=10,
         headers={"User-Agent": "Mozilla/5.0 (compatible; Buzzowl/1.0)"},
-        allow_redirects=True,
     )
     resp.raise_for_status()
     ct = resp.headers.get("content-type", "")

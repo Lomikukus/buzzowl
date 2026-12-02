@@ -2,6 +2,7 @@ import pg from 'pg';
 import { v4 as uuidv4 } from 'uuid';
 import { config } from './config.js';
 import { tryDecryptSecret } from './secrets.js';
+import { orTsquery } from './kbquery.js';
 
 const { Pool } = pg;
 
@@ -105,6 +106,29 @@ export async function searchKb(orgId: number, query: string, topK = 5): Promise<
      WHERE org_id = $2 AND fts_doc @@ plainto_tsquery('english', $1)
      ORDER BY score DESC LIMIT $3`,
     [query, orgId, topK],
+  );
+  return rows;
+}
+
+/**
+ * Search the documents on file about ONE client (the match agent's retrieval).
+ * Full-text with OR semantics, so a several-word query still finds the
+ * documents that mention some of the words; ranked by how many and how close.
+ */
+export async function searchClientKb(orgId: number, clientName: string, query: string, topK = 5): Promise<KbResult[]> {
+  const tsq = orTsquery(query);
+  if (!tsq) return [];
+  const { rows } = await pool.query<KbResult>(
+    `SELECT d.id, d.doc_id, d.type, d.title, LEFT(d.content, 900) AS content, d.metadata,
+            ts_rank_cd(d.fts_doc, to_tsquery('english', $3), 32) AS score
+     FROM documents d
+     JOIN document_links dl ON dl.document_id = d.id AND dl.entity_type = 'client'
+     JOIN clients c ON c.id = dl.entity_id AND c.org_id = d.org_id
+     WHERE d.org_id = $1 AND c.name ILIKE $2
+       AND d.type NOT IN ('match_report', 'client_brief')
+       AND d.fts_doc @@ to_tsquery('english', $3)
+     ORDER BY score DESC, d.created_at DESC LIMIT $4`,
+    [orgId, clientName, tsq, topK],
   );
   return rows;
 }

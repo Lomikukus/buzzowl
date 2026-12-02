@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { load as loadYaml } from 'js-yaml';
@@ -153,27 +154,68 @@ export function resolveProvider(name: string): ResolvedProvider {
  */
 export async function resolveProviderForOrg(name: string, orgId?: number,
                                             overlayLoader?: (id: number) => Promise<import('./db.js').OrgLlmOverlay | null>)
-  : Promise<ResolvedProvider & { fromOrg?: boolean }> {
+  : Promise<ResolvedProvider & { fromOrg?: boolean; orgModels?: string[]; orgDefaultModel?: string }> {
   if (!orgId || !overlayLoader) return resolveProvider(name);
   const ov = await overlayLoader(orgId);
   if (!ov) return resolveProvider(name);
   const key = brainToProvider(name);
   const own = ov.providers?.[key];
+  // The models the org chose for its own provider — the caller's model id comes
+  // from the platform config and may not exist there (see orgModelFor()).
+  const orgModels = Object.values(ov.roles ?? {}).map(r => r?.model ?? '').filter(Boolean);
+  const orgDefaultModel = ov.roles?.default?.model || orgModels[0];
   if (ov.plan !== 'premium' && own) {
     const kind: ProviderKind = own.kind === 'anthropic' ? 'anthropic' : 'openai-compat';
-    return { name: key, kind, baseUrl: (own.base_url ?? '').replace(/\/$/, ''), apiKey: own.api_key || 'local', fromOrg: true };
+    return { name: key, kind, baseUrl: (own.base_url ?? '').replace(/\/$/, ''), apiKey: own.api_key || 'local', fromOrg: true, orgModels, orgDefaultModel };
   }
   if (ov.plan !== 'premium' && Object.keys(ov.providers ?? {}).length > 0) {
     // the org configured providers but not this one → its first provider owns every role
     const first = Object.keys(ov.providers)[0];
     const p = ov.providers[first];
     const kind: ProviderKind = p.kind === 'anthropic' ? 'anthropic' : 'openai-compat';
-    return { name: first, kind, baseUrl: (p.base_url ?? '').replace(/\/$/, ''), apiKey: p.api_key || 'local', fromOrg: true };
+    return { name: first, kind, baseUrl: (p.base_url ?? '').replace(/\/$/, ''), apiKey: p.api_key || 'local', fromOrg: true, orgModels, orgDefaultModel };
   }
   if (ov.plan !== 'premium' && ov.enforce) {
     throw new Error('this workspace has no LLM provider configured — add your own key under Settings › LLM (light plan) or upgrade to premium');
   }
   return resolveProvider(name);
+}
+
+/**
+ * Which model to run on an org's own provider. The server sends the platform's
+ * model id (agent_service_model, e.g. "deepseek/…"); on a workspace that pasted
+ * an Anthropic or OpenAI key that id does not exist and every run would fail.
+ * Mirrors llm.resolve() in Python: a requested model is honoured only when the
+ * org configured it itself, otherwise the org's default model is used.
+ */
+export function orgModelFor(requested: string, p: { fromOrg?: boolean; orgModels?: string[]; orgDefaultModel?: string }): string {
+  if (!p.fromOrg || !p.orgDefaultModel) return requested;
+  return p.orgModels?.includes(requested) ? requested : p.orgDefaultModel;
+}
+
+/** Sent instead of an HTTP library's default user agent where a provider asks for it. */
+export const CLIENT_USER_AGENT = 'buzzowl/1.0';
+
+export function isOpencode(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === 'opencode.ai' || host.endsWith('.opencode.ai');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Headers a provider asks of its clients beyond the API key. OpenCode (pay-as-you-go
+ * and Go) refuses chat requests without x-opencode-session (HTTP 400 MissingSessionID)
+ * and wants clients to name themselves. `session` must stay the same for one
+ * conversation — one built model is one run, so a fresh id per model does that.
+ * Mirrors gateway_headers() in llm.py.
+ */
+export function gatewayHeaders(baseUrl: string, session: string = `ses_${randomUUID().replace(/-/g, '')}`)
+  : Record<string, string> | undefined {
+  if (!isOpencode(baseUrl)) return undefined;
+  return { 'User-Agent': CLIENT_USER_AGENT, 'x-opencode-session': session };
 }
 
 export const config = {
@@ -189,6 +231,9 @@ export const config = {
   browserServiceUrl: (process.env.BROWSER_SERVICE_URL ?? 'http://browser-service:3000').replace(/\/$/, ''),
   // Camofox (anti-bot Firefox) — permanent part of Pi's production setup
   camofoxUrl: (process.env.CAMOFOX_URL ?? '').replace(/\/$/, ''),
+  // LinkedIn job listings for agents (reach.ts). REACH_LINKEDIN=0 removes the
+  // tools, e.g. when company names must never be sent to linkedin.com.
+  reachLinkedin: (process.env.REACH_LINKEDIN ?? '1') !== '0',
   serviceToken: process.env.AGENT_SERVICE_TOKEN ?? '',
   // Explicit dev backdoor — same env var and semantics as the Python server
   // (server.py / routers/internal.py). Without a serviceToken the API is
@@ -207,7 +252,13 @@ export const config = {
   // vector(N) column in schema.sql and the main server's embed_dim.
   embedDim: parseInt(process.env.EMBED_DIM ?? '', 10) || yamlEmbedDim || 768,
   idleTimeoutMs: 600_000,   // fail if no new tool calls for this long (10 min)
-  maxRunTimeMs:  5_400_000, // absolute hard cap (90 min)
+  // The only hard stop on a run. Thoroughness is steered, not cut off: see steering.ts.
+  maxRunTimeMs: (parseInt(process.env.AGENT_MAX_RUN_MINUTES ?? '', 10) || 60) * 60_000,
+  // After this many tool calls the agent is told to stop chasing detail and
+  // narrow down to the newest news (0 = never); repeated every steerRepeatEvery.
+  steerAfterToolCalls: Number.isNaN(parseInt(process.env.AGENT_STEER_AFTER_TOOL_CALLS ?? '', 10))
+    ? 200 : parseInt(process.env.AGENT_STEER_AFTER_TOOL_CALLS!, 10),
+  steerRepeatEvery: 100,
   // Max agent runs executing simultaneously; further runs wait in a FIFO queue
   maxConcurrentRuns: parseInt(process.env.AGENT_MAX_CONCURRENT ?? '2', 10),
 };

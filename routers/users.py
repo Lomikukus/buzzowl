@@ -44,9 +44,10 @@ async def update_user(user_id: int, body: dict, user: dict = Depends(current_use
 
     updated = None
     if "email" in body:
-        email = (body.get("email") or "").strip()
-        if email and ("@" not in email or "." not in email.rsplit("@", 1)[-1]):
-            raise HTTPException(status_code=400, detail="invalid email address")
+        from routers.auth import clean_email, email_taken
+        email = clean_email(body.get("email"))
+        if await email_taken(user["org_id"], email, exclude_user_id=user_id):
+            raise HTTPException(status_code=409, detail="Another account in this workspace already uses that email")
         updated = await db_module.update_user_email(user_id, user["org_id"], email)
     if "role" in body:
         role = (body.get("role") or "").strip()

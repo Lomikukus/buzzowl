@@ -49,6 +49,7 @@ messages — strict OpenAI-compatible backends 400 without it.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -57,6 +58,7 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Iterator, Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -206,11 +208,55 @@ async def ensure_org_overlay(org_id: Optional[int], force: bool = False) -> Opti
             "month_cost": float(month_cost or 0.0),
             "enforce": _plans.enforce_plans(context.config),
         }
+        # A tenant's base_url is called from this process. Re-check at load time
+        # (not only when it was saved): values stored earlier, or a name whose
+        # DNS has since been pointed inward, are dropped like an unreadable key.
+        if ov["providers"] and await context.shared_deployment():
+            import netguard
+            for name in list(ov["providers"]):
+                url = ov["providers"][name].get("base_url") or ""
+                if url and not await netguard.ais_public_url(url):
+                    logger.warning("org %s: LLM provider %r dropped — base_url is not a public address",
+                                   org_id, name)
+                    ov["providers"].pop(name)
     except Exception as exc:  # DB hiccup → behave like a single-tenant install
         logger.debug("org overlay unavailable for %s: %s", org_id, exc)
         ov = None
     _org_overlays[org_id] = (now + _ORG_OVERLAY_TTL, ov)
     return ov
+
+
+# A self-hosted install has one workspace, and its API key lives in that
+# workspace's settings (entered in the UI), not in the platform config. A call
+# made without an org_id — a background job, an older helper — would otherwise
+# go to the platform provider, which has no key there, and fail with a 401.
+# So when the install has exactly ONE org, that org is the default.
+# With two or more orgs there is no default: one tenant's key must never serve
+# a call that did not name its tenant.
+_default_org_id: Optional[int] = None
+
+
+async def refresh_default_org() -> Optional[int]:
+    """Re-check whether this install has a single workspace; keep its overlay warm."""
+    global _default_org_id
+    try:
+        orgs = await context.db_module.list_orgs()
+    except Exception as exc:
+        logger.debug("default org check failed: %s", exc)
+        return _default_org_id
+    if len(orgs or []) == 1:
+        _default_org_id = orgs[0]["id"]
+        await ensure_org_overlay(_default_org_id)
+    else:
+        _default_org_id = None
+    return _default_org_id
+
+
+def effective_org(org_id: Optional[int]) -> Optional[int]:
+    """The org a call runs for: the one named, else the install's only org."""
+    if isinstance(org_id, int) and not isinstance(org_id, bool):
+        return org_id
+    return _default_org_id
 
 
 def invalidate_org_overlay(org_id: Optional[int] = None) -> None:
@@ -247,8 +293,7 @@ def resolve(role: str = "default", model: Optional[str] = None,
     is served from those; a 'premium' org uses the platform providers but is
     stopped when its monthly budget is exhausted; with hosted.enforce_plans a
     light org WITHOUT own providers is refused (no platform spend for it)."""
-    if not isinstance(org_id, int) or isinstance(org_id, bool):
-        org_id = None            # never trust a stray value in the org slot
+    org_id = effective_org(org_id)     # a stray value in the org slot is never trusted
     ov = _org_overlay_sync(org_id)
     if ov:
         if ov.get("plan") == "premium":
@@ -261,7 +306,14 @@ def resolve(role: str = "default", model: Optional[str] = None,
             entry = roles.get(role) or roles.get("default") or {}
             pname = entry.get("provider") or next(iter(ov["providers"]))
             if pname in ov["providers"]:
-                return _get_provider_from(ov, pname), (model or entry.get("model") or _FALLBACK_MODEL)
+                # Callers pass model names taken from the platform config
+                # (pipeline_model, agent_service_model, the UI's model dropdown).
+                # Those exist on the platform's provider, not on the org's own —
+                # sending "deepseek/…" to an Anthropic key just fails. Honour a
+                # requested model only when the org configured it itself.
+                own_models = {e.get("model") for e in roles.values() if isinstance(e, dict) and e.get("model")}
+                chosen = model if (model and model in own_models) else (entry.get("model") or model)
+                return _get_provider_from(ov, pname), (chosen or _FALLBACK_MODEL)
         elif ov.get("enforce"):
             # An org whose stored key no longer decrypts arrives here with no
             # usable providers — say so instead of "none configured".
@@ -326,11 +378,21 @@ _MAX_ATTEMPTS = 4
 
 def _with_retry(fn, *, what: str):
     """Run fn() with exponential backoff on transient failures (429, 5xx,
-    timeouts, connection drops) and on null content (ValueError)."""
+    timeouts, connection drops) and on null content (ValueError).
+
+    A read timeout is retried once only: the provider was still working on the
+    request, so each further attempt waits the full timeout again and is billed
+    again (four attempts at 180 s were twelve minutes and four prompts for nothing)."""
     last_err: Optional[Exception] = None
+    timeouts = 0
     for attempt in range(_MAX_ATTEMPTS):
         try:
             return fn()
+        except requests.ReadTimeout as exc:
+            last_err = exc
+            timeouts += 1
+            if timeouts >= 2:
+                raise LLMError(f"{what} timed out twice: {last_err}")
         except (requests.Timeout, requests.ConnectionError, requests.HTTPError,
                 ValueError, KeyError) as exc:
             last_err = exc
@@ -458,7 +520,45 @@ def _to_anthropic_messages(messages: list[dict]) -> tuple[Optional[str], list[di
 # openai-compat adapter
 # ---------------------------------------------------------------------------
 
-def _openai_headers(provider: ProviderConfig) -> dict:
+CLIENT_USER_AGENT = "buzzowl/1.0"
+
+
+def is_opencode(base_url: str) -> bool:
+    """OpenCode's gateway (pay-as-you-go and Go) — it wants extra headers."""
+    host = (urlparse(base_url or "").hostname or "").lower()
+    return host == "opencode.ai" or host.endswith(".opencode.ai")
+
+
+def conversation_id(model: str, messages: list[dict]) -> str:
+    """A stable id for one conversation, derived from how it opens (everything
+    up to the first user message), so every later turn of the same exchange
+    gets the same id without the callers having to carry one around."""
+    head = []
+    for m in messages or []:
+        head.append([m.get("role"), m.get("content")])
+        if m.get("role") == "user":
+            break
+    digest = hashlib.sha256(json.dumps([model, head], sort_keys=True, default=str).encode()).hexdigest()
+    return "ses_" + digest[:24]
+
+
+def gateway_headers(base_url: str, session: str = "") -> dict:
+    """Headers a provider asks of its clients beyond the API key.
+
+    OpenCode refuses chat requests that carry no x-opencode-session (HTTP 400
+    MissingSessionID) and asks clients to name themselves instead of sending an
+    HTTP library's default user agent. Mirrored by gatewayHeaders() in
+    agent_service_ts/src/config.ts.
+    """
+    if not is_opencode(base_url):
+        return {}
+    headers = {"User-Agent": CLIENT_USER_AGENT}
+    if session:
+        headers["x-opencode-session"] = session
+    return headers
+
+
+def _openai_headers(provider: ProviderConfig, session: str = "") -> dict:
     headers = {"Content-Type": "application/json"}
     key = provider.resolve_key()
     if key:
@@ -466,6 +566,7 @@ def _openai_headers(provider: ProviderConfig) -> dict:
     if "openrouter.ai" in provider.base_url:
         headers.setdefault("HTTP-Referer", "https://github.com/buzzowl")
         headers.setdefault("X-Title", "Buzzowl")
+    headers.update(gateway_headers(provider.base_url, session))
     headers.update(provider.headers)
     return headers
 
@@ -488,15 +589,102 @@ def _openai_chat(provider: ProviderConfig, model: str, messages: list[dict],
         payload["tool_choice"] = "auto"
     if stream:
         payload["stream"] = True
+        if is_opencode(provider.base_url):
+            payload["stream_options"] = {"include_usage": True}   # token counts in the last chunk
     resp = requests.post(
         f"{provider.base_url}/chat/completions",
-        headers=_openai_headers(provider), json=payload,
+        headers=_openai_headers(provider, conversation_id(model, messages)), json=payload,
         timeout=timeout, stream=stream,
     )
     if resp.status_code == 429 or resp.status_code >= 500:
         raise requests.HTTPError(f"HTTP {resp.status_code}")
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        # A rejected key, an unknown model or an empty balance does not get
+        # better on a second try — fail now (LLMError is not retried) and pass
+        # on what the provider said, instead of burning three more attempts.
+        raise LLMError(f"{provider.name} answered HTTP {resp.status_code}: {_error_snippet(resp)}")
     return resp
+
+
+def _openai_complete_streamed(provider: ProviderConfig, model: str, messages: list[dict],
+                              max_tokens: int, timeout: int) -> dict:
+    """A plain completion read as a stream and returned in the shape of a normal
+    response body.
+
+    A reasoning model can take minutes before a long answer is complete. Asked
+    for in one piece, nothing arrives until the end and the read timeout fires
+    first (every account brief and mail draft on OpenCode Go did, at 180 s).
+    Read as a stream, data keeps arriving and the timeout only applies to a
+    stalled connection.
+    """
+    resp = _openai_chat(provider, model, messages, [], max_tokens, timeout, stream=True)
+    parts: list[str] = []
+    usage = None
+    finish = None
+    try:
+        for raw_line in resp.iter_lines():
+            if not raw_line:
+                continue
+            line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else raw_line
+            if not line.startswith("data:"):
+                continue
+            data = line[len("data:"):].strip()
+            if data == "[DONE]":
+                break
+            try:
+                obj = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("usage"):
+                usage = obj["usage"]
+            choice = (obj.get("choices") or [{}])[0]
+            chunk = (choice.get("delta") or {}).get("content")
+            if chunk:
+                parts.append(chunk)
+            if choice.get("finish_reason"):
+                finish = choice["finish_reason"]
+    finally:
+        resp.close()
+    return {"choices": [{"message": {"content": "".join(parts)}, "finish_reason": finish}],
+            "usage": usage}
+
+
+def _error_snippet(resp: requests.Response) -> str:
+    """The provider's own error text, short enough to show a user."""
+    try:
+        data = resp.json()
+        err = data.get("error", data) if isinstance(data, dict) else data
+        msg = err.get("message") if isinstance(err, dict) else err
+        text = str(msg or data)
+    except Exception:
+        text = resp.text or ""
+    return " ".join(text.split())[:240] or "(no details)"
+
+
+def probe(kind: str, base_url: str, api_key: str, model: str, timeout: int = 30) -> str:
+    """One un-retried, un-metered round trip against a provider that is not
+    configured yet — the check behind the "paste your API key" setup form.
+
+    Returns the reply text ('' is fine: a reasoning model can spend this tiny
+    budget thinking). Raises LLMError with a message fit to show the user.
+    """
+    provider = ProviderConfig(name="provider", kind=kind,
+                              base_url=(base_url or "").rstrip("/"), api_key=api_key or "")
+    msgs = [{"role": "user", "content": "Reply with the single word OK."}]
+    try:
+        if kind == "anthropic":
+            return (_anthropic_chat(provider, model, msgs, [], 16, timeout).get("content") or "").strip()
+        resp = _openai_chat(provider, model, _to_openai_messages(msgs), [], 16, timeout)
+        choice = ((resp.json() or {}).get("choices") or [{}])[0]
+        return ((choice.get("message") or {}).get("content") or "").strip()
+    except LLMError:
+        raise
+    except requests.Timeout as exc:
+        raise LLMError("the provider did not answer in time") from exc
+    except requests.ConnectionError as exc:
+        raise LLMError("could not connect to the provider — check the address") from exc
+    except Exception as exc:      # SDK errors (anthropic.AuthenticationError, …), bad JSON
+        raise LLMError(" ".join(str(exc).split())[:300] or exc.__class__.__name__) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -595,6 +783,7 @@ def chat(messages: Optional[list] = None, tools: Optional[list] = None, *,
     org_id (multi-tenant) selects the org's own providers / plan budget and
     meters the call; surface labels the usage row (defaults to role).
     """
+    org_id = effective_org(org_id)     # usage is metered to the workspace that paid for it
     provider, resolved_model = resolve(role, model, org_id)
     msgs = _ensure_messages(prompt, messages)
     tool_defs = _normalize_tools(tools)
@@ -621,9 +810,12 @@ def chat(messages: Optional[list] = None, tools: Optional[list] = None, *,
 
     def _call() -> dict:
         wire_msgs = _to_openai_messages(msgs)
-        resp = _openai_chat(provider, resolved_model, wire_msgs, tool_defs,
-                            max_tokens, timeout)
-        data = resp.json()
+        if not tool_defs and is_opencode(provider.base_url):
+            data = _openai_complete_streamed(provider, resolved_model, wire_msgs, max_tokens, timeout)
+        else:
+            resp = _openai_chat(provider, resolved_model, wire_msgs, tool_defs,
+                                max_tokens, timeout)
+            data = resp.json()
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message", {})
         content = msg.get("content") or ""

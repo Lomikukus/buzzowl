@@ -1,7 +1,8 @@
 /**
  * secrets.ts — decrypt per-org LLM keys stored by the Python side (plans.py).
  * Format: "enc:v1:" + base64url(nonce[12] | ciphertext | gcm-tag[16]),
- * AES-256-GCM, key = SHA-256(BUZZOWL_SECRET_KEY || agent service token || dev fallback).
+ * AES-256-GCM, key = SHA-256(BUZZOWL_SECRET_KEY || agent service token).
+ * With neither set there is no key: decryption fails instead of falling back to a constant.
  * Both processes derive the same key from the same env, so no key ever travels over HTTP.
  *
  * Because of that fallback, an install that never set BUZZOWL_SECRET_KEY encrypts with
@@ -25,7 +26,9 @@ export class SecretDecryptError extends Error {
 }
 
 function keyMaterial(): Buffer {
-  const raw = process.env.BUZZOWL_SECRET_KEY || config.serviceToken || 'buzzowl-insecure-dev-key';
+  const raw = process.env.BUZZOWL_SECRET_KEY || config.serviceToken;
+  // Must mirror plans.py: no key material means no key, never a built-in constant.
+  if (!raw) throw new Error('no encryption key configured — set BUZZOWL_SECRET_KEY');
   return createHash('sha256').update(raw).digest();
 }
 

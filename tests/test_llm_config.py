@@ -219,3 +219,71 @@ async def test_gray_oauth_flag_gates_start(cfg):
     with pytest.raises(HTTPException) as exc:
         await tr.pi_oauth_status(user=MEMBER)
     assert exc.value.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Deployment-wide settings are not an org admin's to change once the install
+# hosts more than one org (or lets anyone sign up).
+# ---------------------------------------------------------------------------
+
+def _orgs(monkeypatch, n):
+    from unittest.mock import AsyncMock
+    from routers import auth
+    monkeypatch.setattr(auth, "DB_AVAILABLE", True)
+    monkeypatch.setattr(auth.db_module, "list_orgs",
+                        AsyncMock(return_value=[{"id": i + 1} for i in range(n)]))
+
+
+async def _platform_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(tr, "BASE_DIR", tmp_path)
+    return [
+        lambda: tr.get_llm_config(user=ADMIN),
+        lambda: tr.save_llm_config(_valid_body(), user=ADMIN),
+        lambda: tr.save_settings({"hf_token": "hf_abc"}, user=ADMIN),
+        lambda: tr.openrouter_oauth_start({}, user=ADMIN),
+        lambda: tr.openrouter_oauth_complete({"code": "x"}, user=ADMIN),
+        lambda: tr.pi_oauth_start({"provider": "github-copilot"}, user=ADMIN),
+        lambda: tr.pi_oauth_disconnect({"provider": "github-copilot"}, user=ADMIN),
+    ]
+
+
+async def test_multi_org_admin_cannot_touch_platform_settings(cfg, tmp_path, monkeypatch):
+    shared, yaml_path = cfg
+    before = yaml_path.read_text(encoding="utf-8")
+    _orgs(monkeypatch, 2)
+    for call in await _platform_calls(tmp_path, monkeypatch):
+        with pytest.raises(HTTPException) as exc:
+            await call()
+        assert exc.value.status_code == 403
+        assert "operator" in exc.value.detail
+    assert yaml_path.read_text(encoding="utf-8") == before
+    assert not (tmp_path / ".env").exists()
+    assert shared["llm"]["roles"]["default"]["model"] == "m1"
+
+
+async def test_open_signup_blocks_platform_settings_even_with_one_org(cfg, tmp_path, monkeypatch):
+    shared, yaml_path = cfg
+    shared["hosted"] = {"signup_enabled": True}
+    _orgs(monkeypatch, 1)
+    for call in await _platform_calls(tmp_path, monkeypatch):
+        with pytest.raises(HTTPException) as exc:
+            await call()
+        assert exc.value.status_code == 403
+
+
+async def test_single_org_admin_keeps_access(cfg, tmp_path, monkeypatch):
+    _orgs(monkeypatch, 1)
+    monkeypatch.setattr(tr, "BASE_DIR", tmp_path)
+    assert "providers" in await tr.get_llm_config(user=ADMIN)
+    assert (await tr.save_settings({"hf_token": "hf_abc-DEF_123"}, user=ADMIN))["hf_token_set"] is True
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == 'HFTOKEN="hf_abc-DEF_123"\n'
+
+
+@pytest.mark.parametrize("bad", ['x"\nBUZZOWL_SECRET_KEY="pwned', "a b", "tok\r\nADMIN_PASSWORD=x", 'q"q', "a" * 201])
+async def test_hf_token_cannot_inject_env_lines(cfg, tmp_path, monkeypatch, bad):
+    _orgs(monkeypatch, 1)
+    monkeypatch.setattr(tr, "BASE_DIR", tmp_path)
+    with pytest.raises(HTTPException) as exc:
+        await tr.save_settings({"hf_token": bad}, user=ADMIN)
+    assert exc.value.status_code == 400
+    assert not (tmp_path / ".env").exists()

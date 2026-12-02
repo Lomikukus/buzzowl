@@ -360,7 +360,7 @@ class TestPipelineSweep:
 
 @pytest.fixture(scope="module")
 def pipeline_client():
-    """TestClient for pipeline endpoint tests — startup patched, no auth overrides."""
+    """TestClient for pipeline endpoint tests — startup patched, real auth dependency."""
     with (
         patch("server.get_live_model", return_value=MagicMock()),
         patch("server.db_module.init_db", new_callable=AsyncMock),
@@ -372,44 +372,174 @@ def pipeline_client():
             yield client
 
 
+USER_ORG_1 = {"id": 11, "org_id": 1, "username": "anna", "display_name": "Anna", "role": "member"}
+USER_ORG_2 = {"id": 22, "org_id": 2, "username": "ben", "display_name": "Ben", "role": "member"}
+TOKENS = {"tok-org1": USER_ORG_1, "tok-org2": USER_ORG_2}
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _stamp_org(base_dir: Path, session_id: str, org_id) -> None:
+    path = base_dir / "data" / "staged" / session_id / "metadata.json"
+    meta = json.loads(path.read_text())
+    if org_id is None:
+        meta.pop("org_id", None)
+    else:
+        meta["org_id"] = org_id
+    path.write_text(json.dumps(meta, indent=2))
+
+
+@pytest.fixture
+def staged_env(tmp_path, temp_vault_dir):
+    """Temp data tree + the real auth path, backed by a fake token table.
+
+    Org 1 is the deployment's first org (the owner of sessions staged before
+    org stamping existed).
+    """
+    for d in ("data/raw", "data/staged", "data/sorted"):
+        (tmp_path / d).mkdir(parents=True, exist_ok=True)
+    cfg = {**BASE_CONFIG, "vault_path": str(temp_vault_dir), "agent_service_token": "svc-secret"}
+
+    async def _lookup(token):
+        return TOKENS.get(token)
+
+    with (
+        patch("routers.pipeline.BASE_DIR", tmp_path),
+        patch("routers.pipeline.config", cfg),
+        patch("routers.pipeline.DB_AVAILABLE", False),
+        patch("routers.auth.DB_AVAILABLE", True),
+        patch("routers.auth.db_module.get_user_by_token", new=_lookup),
+        patch("routers.operator.is_suspended", new_callable=AsyncMock, return_value=False),
+        patch("context._default_org_id", new_callable=AsyncMock, return_value=1),
+    ):
+        yield tmp_path, cfg
+
+
 class TestManualPromoteEndpoint:
     """POST /api/pipeline/staged/{id}/promote via HTTP."""
 
-    def test_promote_returns_200_and_ok(self, tmp_path, temp_vault_dir, pipeline_client):
-        for d in ("data/raw", "data/staged", "data/sorted"):
-            (tmp_path / d).mkdir(parents=True, exist_ok=True)
+    def test_promote_returns_200_and_ok(self, staged_env, pipeline_client):
+        tmp_path, _ = staged_env
         _seed_session(tmp_path, SESSION_ID)
+        _stamp_org(tmp_path, SESSION_ID, 1)
 
-        cfg = {**BASE_CONFIG, "vault_path": str(temp_vault_dir)}
-        with (
-            patch("routers.pipeline.BASE_DIR", tmp_path),
-            patch("routers.pipeline.config", cfg),
-            patch("routers.pipeline.DB_AVAILABLE", False),
-        ):
-            resp = pipeline_client.post(f"/api/pipeline/staged/{SESSION_ID}/promote")
+        resp = pipeline_client.post(f"/api/pipeline/staged/{SESSION_ID}/promote", headers=_bearer("tok-org1"))
 
         assert resp.status_code == 200
         assert resp.json()["ok"] is True
 
-    def test_promoted_session_appears_in_staged_list(self, tmp_path, temp_vault_dir, pipeline_client):
-        for d in ("data/raw", "data/staged", "data/sorted"):
-            (tmp_path / d).mkdir(parents=True, exist_ok=True)
+    def test_promoted_session_appears_in_staged_list(self, staged_env, pipeline_client):
+        tmp_path, _ = staged_env
         _seed_session(tmp_path, SESSION_ID)
+        _stamp_org(tmp_path, SESSION_ID, 1)
 
-        cfg = {**BASE_CONFIG, "vault_path": str(temp_vault_dir)}
-        with (
-            patch("routers.pipeline.BASE_DIR", tmp_path),
-            patch("routers.pipeline.config", cfg),
-            patch("routers.pipeline.DB_AVAILABLE", False),
-        ):
-            pipeline_client.post(f"/api/pipeline/staged/{SESSION_ID}/promote")
-            list_resp = pipeline_client.get("/api/pipeline/staged")
+        pipeline_client.post(f"/api/pipeline/staged/{SESSION_ID}/promote", headers=_bearer("tok-org1"))
+        list_resp = pipeline_client.get("/api/pipeline/staged", headers=_bearer("tok-org1"))
 
         assert list_resp.status_code == 200
         sessions = list_resp.json()["sessions"]
         matching = [s for s in sessions if s.get("session_id") == SESSION_ID]
         assert len(matching) == 1
         assert matching[0]["status"] == "promoted"
+
+
+class TestStagedSessionAccessControl:
+    """The staged-session endpoints need a login and never cross an org boundary."""
+
+    @pytest.mark.parametrize("method,path,body", [
+        ("get",  "/api/pipeline/staged", None),
+        ("get",  f"/api/pipeline/staged/{SESSION_ID}", None),
+        ("get",  f"/api/transcript/session/{SESSION_ID}", None),
+        ("post", f"/api/pipeline/staged/{SESSION_ID}/promote", None),
+        ("post", "/api/export", {"session_id": SESSION_ID}),
+    ])
+    def test_requires_auth(self, staged_env, pipeline_client, method, path, body):
+        tmp_path, _ = staged_env
+        _seed_session(tmp_path, SESSION_ID)
+        _stamp_org(tmp_path, SESSION_ID, 1)
+
+        kwargs = {"json": body} if body is not None else {}
+        assert getattr(pipeline_client, method)(path, **kwargs).status_code == 401
+        bad = getattr(pipeline_client, method)(path, headers=_bearer("not-a-token"), **kwargs)
+        assert bad.status_code == 401
+        assert _read_meta(tmp_path, SESSION_ID)["status"] == "staged"
+
+    def test_other_org_cannot_read_or_promote(self, staged_env, pipeline_client):
+        tmp_path, _ = staged_env
+        _seed_session(tmp_path, SESSION_ID)
+        _stamp_org(tmp_path, SESSION_ID, 1)
+        h = _bearer("tok-org2")
+
+        assert pipeline_client.get(f"/api/pipeline/staged/{SESSION_ID}", headers=h).status_code == 404
+        assert pipeline_client.get(f"/api/transcript/session/{SESSION_ID}", headers=h).status_code == 404
+        assert pipeline_client.post(f"/api/pipeline/staged/{SESSION_ID}/promote", headers=h).status_code == 404
+        assert pipeline_client.post("/api/export", json={"session_id": SESSION_ID}, headers=h).status_code == 404
+        assert _read_meta(tmp_path, SESSION_ID)["status"] == "staged"
+
+    def test_list_shows_only_own_org(self, staged_env, pipeline_client):
+        tmp_path, _ = staged_env
+        _seed_session(tmp_path, "session-org1")
+        _stamp_org(tmp_path, "session-org1", 1)
+        _seed_session(tmp_path, "session-org2")
+        _stamp_org(tmp_path, "session-org2", 2)
+        _seed_session(tmp_path, "session-legacy")      # staged before org stamping
+        _stamp_org(tmp_path, "session-legacy", None)
+
+        def ids(token):
+            r = pipeline_client.get("/api/pipeline/staged", headers=_bearer(token))
+            assert r.status_code == 200
+            return {s["session_id"] for s in r.json()["sessions"]}
+
+        assert ids("tok-org1") == {"session-org1", "session-legacy"}   # org 1 is the first org
+        assert ids("tok-org2") == {"session-org2"}
+
+    def test_owner_can_read(self, staged_env, pipeline_client):
+        tmp_path, _ = staged_env
+        _seed_session(tmp_path, SESSION_ID)
+        _stamp_org(tmp_path, SESSION_ID, 2)
+        h = _bearer("tok-org2")
+
+        assert pipeline_client.get(f"/api/pipeline/staged/{SESSION_ID}", headers=h).json()["session_id"] == SESSION_ID
+        assert pipeline_client.get(f"/api/transcript/session/{SESSION_ID}", headers=h).status_code == 200
+
+    def test_service_token_may_promote(self, staged_env, pipeline_client):
+        tmp_path, _ = staged_env
+        _seed_session(tmp_path, SESSION_ID)
+        _stamp_org(tmp_path, SESSION_ID, 2)
+
+        resp = pipeline_client.post(f"/api/pipeline/staged/{SESSION_ID}/promote", headers=_bearer("svc-secret"))
+        assert resp.status_code == 200 and resp.json()["ok"] is True
+        # ...but it is not a user: the read endpoints stay user-only
+        assert pipeline_client.get("/api/pipeline/staged", headers=_bearer("svc-secret")).status_code == 401
+
+    def test_blank_service_token_never_authenticates(self, staged_env, pipeline_client):
+        tmp_path, cfg = staged_env
+        cfg["agent_service_token"] = ""
+        _seed_session(tmp_path, SESSION_ID)
+        _stamp_org(tmp_path, SESSION_ID, 1)
+
+        for headers in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer"}):
+            resp = pipeline_client.post(f"/api/pipeline/staged/{SESSION_ID}/promote", headers=headers)
+            assert resp.status_code == 401
+        assert _read_meta(tmp_path, SESSION_ID)["status"] == "staged"
+
+    @pytest.mark.parametrize("bad_id", ["../../etc", "..", "a/b", "x.y", "a" * 65])
+    def test_rejects_path_like_session_ids(self, staged_env, pipeline_client, bad_id):
+        resp = pipeline_client.post("/api/export", json={"session_id": bad_id}, headers=_bearer("tok-org1"))
+        assert resp.status_code == 404
+
+    def test_ingest_requires_auth_when_db_is_up(self, staged_env, pipeline_client):
+        tmp_path, cfg = staged_env
+        cfg["agent_service_token"] = ""          # blank token must not open the door
+        with patch("routers.pipeline.DB_AVAILABLE", True):
+            resp = pipeline_client.post(
+                "/api/transcript/ingest",
+                json={"session_id": "mac-1", "transcript_chunk": "hello", "is_final": True},
+            )
+        assert resp.status_code == 401
+        assert list((tmp_path / "data" / "staged").iterdir()) == []
 
 
 # ---------------------------------------------------------------------------

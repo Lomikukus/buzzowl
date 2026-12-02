@@ -6,8 +6,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Client — Buzzowl</title>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="/static/components/navbar.js?v=20260817c"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
+<script src="/static/components/safe-markdown.js?v=20261201a"></script>
+<script src="/static/components/navbar.js?v=20261201c"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); font-size: 14px; line-height: 1.6; }
@@ -377,8 +379,8 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
           <div class="signals-row" id="signalsRow"></div>
         </div>
         <div id="latestResearchSection" style="display:none;margin-bottom:1.4rem">
-          <h3 class="section-label">Latest Research</h3>
-          <div id="latestResearchCard" class="lr-card"></div>
+          <h3 class="section-label">Summary and newest news</h3>
+          <div id="latestResearchCard"></div>
         </div>
         <div id="briefSection">
           <div class="brief-header">
@@ -893,6 +895,23 @@ async function saveField(field) {
 }
 
 // ── Contacts ──────────────────────────────────────────────────────────────
+
+// People the research report names → contacts (and industry / website / HQ when empty).
+async function contactsFromResearch() {
+    const btn = document.getElementById('contactsFromResearchBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Reading the research…'; }
+    try {
+        const r = await fetch(`/api/clients/${encodeURIComponent(clientName)}/profile`, { method: 'POST', headers: authHeaders() });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { showToast(esc(d.detail || 'Could not read the research.')); }
+        else {
+            showToast(d.contacts_added ? `${d.contacts_added} contact${d.contacts_added === 1 ? '' : 's'} added from the research.` : 'The research names no people with a role.');
+            if (d.fields && d.fields.length) loadClient();
+        }
+    } catch (_) { showToast('Could not reach the server.'); }
+    loadContacts();
+}
+window.contactsFromResearch = contactsFromResearch;
 async function loadContacts() {
     const r = await fetch(`/api/people?client_name=${encodeURIComponent(clientName)}`, { headers: authHeaders() });
     if (!r.ok) return;
@@ -901,7 +920,12 @@ async function loadContacts() {
     _contactsCount = contacts.length;
     updateStats();
     const el = document.getElementById('contactsList');
-    if (!contacts.length) { el.innerHTML = '<span style="color:var(--c-faint, #555);font-size:0.78rem;font-style:italic">No contacts</span>'; return; }
+    if (!contacts.length) {
+        el.innerHTML = '<span style="color:var(--c-faint, #555);font-size:0.78rem;font-style:italic">No contacts</span> '
+            + '<button id="contactsFromResearchBtn" onclick="contactsFromResearch()" title="Adds the people the research report names, with their roles. No new research." '
+            + 'style="background:none;border:1px solid var(--c-line3, #3a3a3a);color:var(--c-muted, #888);border-radius:4px;padding:0.1rem 0.4rem;font-size:0.68rem;cursor:pointer;margin-left:0.4rem">Take from research</button>';
+        return;
+    }
     el.innerHTML = contacts.map(c => {
         const m = safeMeta(c.metadata);
         const initials = c.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
@@ -1114,7 +1138,7 @@ function showBrief(content, generatedAt) {
     document.getElementById('briefEmpty').style.display = 'none';
     const el = document.getElementById('briefContent');
     el.style.display = 'block';
-    el.innerHTML = marked.parse(content);
+    el.innerHTML = renderMarkdown(content);
     processRenderedBrief(el);
     if (generatedAt) document.getElementById('briefMeta').textContent = `Generated ${String(generatedAt).slice(0,10)}`;
     updateOverviewEmptyState();
@@ -1530,7 +1554,7 @@ async function toggleDoc(did, slug) {
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             const doc = await r.json();
             body.dataset.loaded = '1';
-            body.innerHTML = marked.parse(doc.content||'_(No content)_');
+            body.innerHTML = renderMarkdown(doc.content||'_(No content)_');
             body.querySelectorAll('a').forEach(a => { a.setAttribute('target','_blank'); a.setAttribute('rel','noopener'); });
         } catch(e) {
             body.innerHTML = `<span style="color:var(--c-red, #f14c4c);font-size:0.78rem">Failed: ${e.message}</span>`;
@@ -1648,33 +1672,65 @@ function openInChat() {
     location.href = `/knowledge?client=${encodeURIComponent(clientName)}`;
 }
 
-// ── Latest Research ───────────────────────────────────────────────────────
+// ── Summary and newest news ───────────────────────────────────────────────
+// A seller needs two things about a client: what the company is, and what just
+// happened there. The research agent writes the first (type 'research'), the
+// news agent the second (type 'osint'). Show the latest of each — not just
+// whichever was written last.
+
+// Text of the first markdown section whose heading matches `re`, without the heading.
+function sectionOf(content, re) {
+    const lines = String(content || '').split('\n');
+    const start = lines.findIndex(l => /^#{1,4}\s/.test(l) && re.test(l));
+    if (start < 0) return '';
+    const out = [];
+    for (let i = start + 1; i < lines.length; i++) {
+        if (/^#{1,4}\s/.test(lines[i])) break;
+        out.push(lines[i]);
+    }
+    return out.join('\n').trim();
+}
+
+function latestDocCard(doc, label, sectionRe) {
+    const uid = 'lr-' + (doc.id || doc.doc_id);
+    const typeCls = doc.type === 'osint' ? 'lr-osint' : 'lr-research';
+    const lead = sectionOf(doc.content, sectionRe) || String(doc.content || '').slice(0, 600);
+    const hasMore = (doc.content || '').length > lead.length + 20;
+    return `
+        <div class="lr-card" style="margin-bottom:0.6rem">
+            <div class="lr-header">
+                <span class="lr-badge ${typeCls}">${esc(label)}</span>
+                <span class="lr-title">${esc(doc.title || '')}</span>
+                <span class="lr-date">${fmtDate(doc.created_at)}</span>
+            </div>
+            <div class="lr-preview md-body">${renderMarkdown(lead.slice(0, 2500))}</div>
+            ${hasMore ? `<button class="lr-expand-btn" onclick="toggleLR('${uid}')">Show full report</button>` : ''}
+            ${hasMore ? `<div class="lr-full md-body" id="${uid}" style="white-space:normal">${renderMarkdown(doc.content)}</div>` : ''}
+        </div>`;
+}
+
 async function loadLatestResearch() {
     const r = await fetch(`/api/clients/${encodeURIComponent(clientName)}/docs`, { headers: authHeaders() });
     if (!r.ok) return;
     const { documents = [] } = await r.json();
-    const relevant = documents
-        .filter(d => d.type === 'research' || d.type === 'osint')
-        .sort((a,b) => new Date(b.created_at) - new Date(a.created_at));
-    if (!relevant.length) return;
+    const newest = type => documents
+        .filter(d => d.type === type)
+        .sort((a,b) => new Date(b.created_at) - new Date(a.created_at))[0];
+    // the list carries no text — fetch the two documents themselves
+    const withContent = async d => {
+        if (!d) return null;
+        try {
+            const dr = await fetch(`/api/documents/${encodeURIComponent(d.doc_id || d.id)}`, { headers: authHeaders() });
+            return dr.ok ? { ...d, ...(await dr.json()) } : d;
+        } catch (_) { return d; }
+    };
+    const [summary, news] = await Promise.all([withContent(newest('research')), withContent(newest('osint'))]);
+    if (!summary && !news) return;
 
-    const doc = relevant[0];
-    const preview = (doc.content || '').slice(0, 400);
-    const hasMore = doc.content && doc.content.length > 400;
-    const uid = 'lr-' + (doc.id || doc.doc_id);
-    const typeCls = doc.type === 'osint' ? 'lr-osint' : 'lr-research';
-
-    document.getElementById('latestResearchCard').innerHTML = `
-        <div class="lr-header">
-            <span class="lr-badge ${typeCls}">${esc(doc.type)}</span>
-            <span class="lr-title">${esc(doc.title || '')}</span>
-            <span class="lr-date">${fmtDate(doc.created_at)}</span>
-        </div>
-        <div class="lr-preview">${esc(preview)}${hasMore ? '…' : ''}</div>
-        ${hasMore ? `<button class="lr-expand-btn" onclick="toggleLR('${uid}')">Show full</button>` : ''}
-        <button class="btn" style="font-size:0.72rem;margin-top:0.4rem" onclick="switchTab('documents')">All research →</button>
-        ${hasMore ? `<div class="lr-full" id="${uid}">${esc(doc.content)}</div>` : ''}
-    `;
+    document.getElementById('latestResearchCard').innerHTML =
+        (summary ? latestDocCard(summary, 'Summary', /summary|overview|zusammenfassung/i) : '') +
+        (news ? latestDocCard(news, 'Newest news', /newest news|recent news|news/i) : '') +
+        `<button class="btn" style="font-size:0.72rem;margin-top:0.2rem" onclick="switchTab('documents')">All research →</button>`;
     document.getElementById('latestResearchSection').style.display = 'block';
 }
 
@@ -1920,7 +1976,7 @@ function showMeetingPrep(content, generatedAt) {
     document.getElementById('mpEmpty').style.display = 'none';
     const el = document.getElementById('mpBody');
     el.style.display = 'block';
-    el.innerHTML = typeof marked !== 'undefined' ? marked.parse(content) : content.replace(/\n/g, '<br>');
+    el.innerHTML = renderMarkdown(content);
     el.querySelectorAll('a').forEach(a => { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); });
     if (generatedAt) document.getElementById('mpMeta').textContent = `Generated ${String(generatedAt).slice(0, 10)}`;
     document.getElementById('mpChatHistory').innerHTML = '';
@@ -1966,7 +2022,7 @@ async function sendMpChat() {
         _mpChatHistory.push({ role: 'assistant', content: data.answer || '' });
         const aEl = document.createElement('div');
         aEl.className = 'mp-chat-a';
-        aEl.innerHTML = typeof marked !== 'undefined' ? marked.parse(data.answer || 'No answer.') : (data.answer || 'No answer.').replace(/\n/g, '<br>');
+        aEl.innerHTML = renderMarkdown(data.answer || 'No answer.');
         history.appendChild(aEl);
         if (data.sources && data.sources.length > 0) {
             const srcEl = document.createElement('div');
