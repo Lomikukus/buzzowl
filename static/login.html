@@ -54,6 +54,7 @@
 
     <div id="loginPanel">
         <h2>Buzzowl</h2>
+        <div id="setupNote" style="display:none;font-size:0.78rem;line-height:1.45;color:var(--c-muted, #888);margin:0.2rem 0 0.9rem"></div>
         <div class="login-tabs">
             <button class="login-tab active" data-tab="login">Login</button>
             <button class="login-tab" data-tab="join">Join</button>
@@ -65,8 +66,8 @@
                 <input type="text" id="loginOrg" placeholder="your-workspace" autocomplete="organization">
             </div>
             <div class="login-field">
-                <label>Username</label>
-                <input type="text" id="loginUser" placeholder="username" autocomplete="username">
+                <label>Email</label>
+                <input type="text" id="loginUser" placeholder="you@company.com or username" autocomplete="username" inputmode="email">
             </div>
             <div class="login-field">
                 <label>Password</label>
@@ -79,8 +80,8 @@
                 <input type="text" id="joinKey" placeholder="Paste key from your admin" autocomplete="off">
             </div>
             <div class="login-field">
-                <label>Username</label>
-                <input type="text" id="joinUser" placeholder="username" autocomplete="username">
+                <label>Email</label>
+                <input type="email" id="joinUser" placeholder="you@company.com" autocomplete="email">
             </div>
             <div class="login-field">
                 <label>Display name</label>
@@ -101,8 +102,8 @@
                 <input type="text" id="regOrgName" placeholder="Acme Corp" autocomplete="organization">
             </div>
             <div class="login-field">
-                <label>Username</label>
-                <input type="text" id="regUser" placeholder="username" autocomplete="username">
+                <label>Email</label>
+                <input type="email" id="regUser" placeholder="you@company.com" autocomplete="email">
             </div>
             <div class="login-field">
                 <label>Password</label>
@@ -167,7 +168,7 @@
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             invite_key:   document.getElementById('joinKey').value.trim(),
-                            username:     document.getElementById('joinUser').value.trim(),
+                            email:        document.getElementById('joinUser').value.trim(),
                             display_name: document.getElementById('joinName').value.trim(),
                             password:     document.getElementById('joinPass').value,
                         }),
@@ -179,7 +180,7 @@
                         body: JSON.stringify({
                             registration_key: document.getElementById('regKey').value.trim(),
                             org_name:         document.getElementById('regOrgName').value.trim(),
-                            username:         document.getElementById('regUser').value.trim(),
+                            email:            document.getElementById('regUser').value.trim(),
                             password:         document.getElementById('regPass').value,
                         }),
                     });
@@ -205,12 +206,39 @@
                 location.href = '/';
             }
         })();
+        // Setup link from the installer: /login#setup=<one-time key>. A fresh
+        // install has no account yet; the link opens "create your account" with
+        // the key already filled in, so nobody copies a key out of a log.
+        const setupKey = (/(?:^|[#&])setup=([^&]+)/.exec(location.hash || '') || [])[1];
+        function showFirstAccountForm(key) {
+            document.querySelector('.login-tab[data-tab="register"]').click();
+            document.querySelector('.login-tabs').style.display = 'none';
+            const note = document.getElementById('setupNote');
+            note.style.display = '';
+            if (key) {
+                document.getElementById('regKey').value = decodeURIComponent(key);
+                document.getElementById('regKeyField').style.display = 'none';
+                note.textContent = 'Welcome. Create the first account for this install — you will be its admin and can invite your colleagues later.';
+            } else {
+                note.textContent = 'This install has no account yet. Open the setup link that ./install.sh printed, or paste the setup key from it (the part after "setup=") below.';
+                document.querySelector('#regKeyField label').textContent = 'Setup key';
+                document.getElementById('regKey').placeholder = 'Paste the setup key';
+            }
+            const org = document.getElementById('regOrgName');
+            org.placeholder = 'Acme Sales';
+            org.closest('.login-field').querySelector('label').textContent = 'Your team or company';
+            loginSubmitBtn.textContent = 'Create account';
+            if (key) history.replaceState(null, '', location.pathname);   // keep the key out of the address bar
+        }
+
         // Hosted deployments may open self-service signup — then no key is needed.
         fetch('/api/auth/signup-status').then(r => r.ok ? r.json() : {}).then(d => {
             if (d && d.signup_enabled) {
                 const f = document.getElementById('regKeyField'); if (f) f.style.display = 'none';
                 const t = document.querySelector('[data-tab="register"], #tabRegister'); if (t) t.textContent = 'Create your workspace';
             }
+            // No account at all yet: lead straight to creating the first one.
+            if (d && d.first_run) showFirstAccountForm(setupKey);
             // One workspace on this install → nobody should have to type its slug.
             if (d && d.single_org_slug) {
                 const org = document.getElementById('loginOrg');

@@ -4,6 +4,15 @@
  * Exposes window.navbarRefreshUser() so pages can refresh the user chip after login.
  */
 (function () {
+  // First-run setup (connect an AI model) rides along with the navbar so every
+  // page gets it without its own script tag.
+  if (!document.getElementById('wk-setup-script')) {
+    const setup = document.createElement('script');
+    setup.id = 'wk-setup-script';
+    setup.src = '/static/components/setup.js?v=20261201a';
+    document.head.appendChild(setup);
+  }
+
   if (!document.getElementById('wk-navbar-style')) {
     const s = document.createElement('style');
     s.id = 'wk-navbar-style';
@@ -165,6 +174,18 @@
       #wk-fb-box h3 { font-size:0.92rem;font-weight:600;color:var(--c-text, #d4d4d4);margin:0; }
       #wk-fb-box input,#wk-fb-box textarea { background:var(--c-bg, #1e1e1e);border:1px solid var(--c-line2, #333);color:var(--c-text, #d4d4d4);border-radius:4px;padding:0.45rem 0.65rem;font-size:0.84rem;width:100%;box-sizing:border-box;font-family:inherit; }
       #wk-fb-box textarea { resize:vertical;min-height:100px; }
+      #wk-fb-box select { background:var(--c-bg, #1e1e1e);border:1px solid var(--c-line2, #333);color:var(--c-text, #d4d4d4);border-radius:4px;padding:0.4rem 0.5rem;font-size:0.84rem;width:100%;box-sizing:border-box;font-family:inherit; }
+      #wk-fb-box .wk-fb-hint { font-size:0.72rem;color:var(--c-muted, #888);line-height:1.4; }
+      #wk-fb-box .wk-fb-hint a { color:var(--c-accent, #4ec9b0); }
+      .wk-fb-btn-gh { padding:0.3rem 0.8rem;border-radius:4px;font-size:0.8rem;cursor:pointer;font-family:inherit;border:1px solid var(--c-line2, #333);background:transparent;color:var(--c-text2, #ccc);margin-right:auto; }
+      .wk-fb-btn-gh:hover { border-color:var(--c-accent, #4ec9b0);color:var(--c-accent, #4ec9b0); }
+      #wk-gh-link { color:var(--c-faint2, #444);font-size:0.75rem;text-decoration:none;white-space:nowrap;padding:0.1rem 0.3rem;transition:color 0.15s; }
+      #wk-gh-link:hover { color:var(--c-text2, #ccc); }
+      #wk-thanks-bar { display:flex;gap:0.6rem;align-items:center;justify-content:center;flex-shrink:0;padding:0.25rem 2.2rem 0.25rem 1rem;position:relative;font-size:0.76rem;background:var(--c-accenttint, #1a3a2e);border-bottom:1px solid var(--c-linefaint, #222);color:var(--c-text2, #ccc);font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); }
+      #wk-thanks-bar a { color:var(--c-accent, #4ec9b0);text-decoration:none;font-weight:600; }
+      #wk-thanks-bar a:hover { text-decoration:underline; }
+      #wk-thanks-bar button { position:absolute;right:0.6rem;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--c-muted, #888);font-size:1rem;line-height:1;cursor:pointer;padding:0 0.3rem;font-family:inherit; }
+      #wk-thanks-bar button:hover { color:var(--c-text, #d4d4d4); }
       #wk-fb-box input:focus,#wk-fb-box textarea:focus { outline:none;border-color:var(--c-orange, #ce9178); }
       .wk-fb-row { display:flex;gap:0.5rem;justify-content:flex-end; }
       .wk-fb-btn-cancel { padding:0.3rem 0.8rem;border-radius:4px;font-size:0.8rem;cursor:pointer;font-family:inherit;border:1px solid var(--c-line2, #333);background:var(--c-surface, #252526);color:var(--c-text, #d4d4d4); }
@@ -173,6 +194,54 @@
     `;
     document.head.appendChild(s);
   }
+
+  // Where the project lives, and where a user can say thanks. Plain links: nothing
+  // is sent anywhere until the user clicks.
+  const GITHUB_URL = 'https://github.com/Lomikukus/buzzowl';
+  const THANKS_URL = 'https://thanksibm.recognition-now.io';
+  const THANKS_CLOSED_KEY = 'wk_thanks_closed';
+
+  // A slim bar above the navigation with the thank-you link. Only IBM colleagues
+  // see it: the server says so (`thanks_banner` in /api/auth/me) from the email
+  // the user signs in with. Closing it is remembered in this browser, so it
+  // does not come back on the next page.
+  const THANKS_NAME = 'Konrad Firley';
+  function showThanksBar(nav) {
+    let closed = false;
+    try { closed = localStorage.getItem(THANKS_CLOSED_KEY) === '1'; } catch (_) {}
+    if (!nav || closed || document.getElementById('wk-thanks-bar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'wk-thanks-bar';
+    bar.setAttribute('role', 'note');
+    const text = document.createElement('span');
+    text.textContent = `Does Buzzowl help you? It was built by ${THANKS_NAME}.`;
+    const link = document.createElement('a');
+    link.href = THANKS_URL;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = `Say thanks to ${THANKS_NAME} \u2192`;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.title = 'Close';
+    close.setAttribute('aria-label', 'Close this bar');
+    close.textContent = '\u00d7';
+    close.addEventListener('click', () => {
+      try { localStorage.setItem(THANKS_CLOSED_KEY, '1'); } catch (_) {}
+      bar.remove();
+    });
+    bar.append(text, link, close);
+    nav.parentNode.insertBefore(bar, nav);
+  }
+
+  // Pre-filled "new issue" page on GitHub. The user sees and edits the text
+  // there before anything is posted; issues are public.
+  function githubIssueUrl(category, subject, message) {
+    const label = { bug: 'Bug', idea: 'Idea', praise: 'Praise', other: 'Feedback' }[category] || 'Feedback';
+    const title = `[${label}] ${subject}`.slice(0, 200);
+    const body = `${message}\n\n---\nSent from the Buzzowl feedback form (page: ${location.pathname}).`.slice(0, 5000);
+    return `${GITHUB_URL}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  }
+  window.buzzowlGithubIssueUrl = githubIssueUrl;
 
   const LINKS = [
     { href: '/',          label: 'Home',      key: 'home' },
@@ -225,6 +294,7 @@
       <div class="nav-spacer"></div>
       <div class="nav-tools" id="navTools">
         ${actionsHtml}
+        <a id="wk-gh-link" href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer" title="Buzzowl on GitHub: source code, issues, discussions">GitHub</a>
         <button id="wk-fb-btn" title="Send feedback">✉</button>
         <button id="wk-theme-btn" title="Switch between the classic and new look" style="display:none"></button>
         <span class="nav-user" id="navUserDisplay"></span>
@@ -241,10 +311,19 @@
       overlay.style.display = 'none';
       overlay.innerHTML = `<div id="wk-fb-box">
         <h3>Send Feedback</h3>
+        <select id="wk-fb-category" aria-label="Kind of feedback">
+          <option value="bug">Something is broken</option>
+          <option value="idea" selected>Idea or missing feature</option>
+          <option value="praise">Something works well</option>
+          <option value="other">Other</option>
+        </select>
         <input id="wk-fb-subject" type="text" placeholder="Subject" maxlength="200">
-        <textarea id="wk-fb-message" placeholder="Your message…" maxlength="4000"></textarea>
+        <textarea id="wk-fb-message" placeholder="What happened, or what would help you?" maxlength="4000"></textarea>
+        <div class="wk-fb-hint">Send keeps it in this workspace for your admin. Report on GitHub opens a public issue
+          with your text for the Buzzowl developers \u2014 you review it there first; leave out client names.</div>
         <div id="wk-fb-status"></div>
         <div class="wk-fb-row">
+          <button class="wk-fb-btn-gh" id="wk-fb-github" title="Open a pre-filled public issue on GitHub">Report on GitHub</button>
           <button class="wk-fb-btn-cancel" id="wk-fb-cancel">Cancel</button>
           <button class="wk-fb-btn-send" id="wk-fb-submit">Send</button>
         </div>
@@ -254,9 +333,23 @@
       document.getElementById('wk-fb-cancel').addEventListener('click', () => {
         document.getElementById('wk-fb-overlay').style.display = 'none';
       });
+      document.getElementById('wk-fb-github').addEventListener('click', () => {
+        const subject = document.getElementById('wk-fb-subject').value.trim();
+        const message = document.getElementById('wk-fb-message').value.trim();
+        const status  = document.getElementById('wk-fb-status');
+        if (!subject || !message) {
+          status.textContent = 'Subject and message are required.';
+          status.style.color = '#f14c4c';
+          return;
+        }
+        const category = document.getElementById('wk-fb-category').value;
+        window.open(githubIssueUrl(category, subject, message), '_blank', 'noopener,noreferrer');
+        status.textContent = 'Opened on GitHub \u2014 submit it there.'; status.style.color = '#888';
+      });
       document.getElementById('wk-fb-submit').addEventListener('click', async () => {
         const subject = document.getElementById('wk-fb-subject').value.trim();
         const message = document.getElementById('wk-fb-message').value.trim();
+        const category = document.getElementById('wk-fb-category').value;
         const status  = document.getElementById('wk-fb-status');
         if (!subject || !message) {
           status.textContent = 'Subject and message are required.';
@@ -271,8 +364,9 @@
         try {
           const r = await fetch('/api/feedback', {
             method: 'POST', headers: hdrs,
-            body: JSON.stringify({ subject, message }),
+            body: JSON.stringify({ subject, message, category }),
           });
+          if (r.status === 401) { status.textContent = 'Sign in to send feedback.'; status.style.color = '#f14c4c'; return; }
           if (!r.ok) throw new Error(`${r.status}`);
           status.textContent = 'Thank you!'; status.style.color = '#4ec9b0';
           setTimeout(() => {
@@ -446,6 +540,9 @@
         userEl.textContent = `${d.org.slug}/${d.user.username}`;
         if (logoutEl) logoutEl.style.display = '';
         window.userRole = d.user.role;
+        const thanksBar = document.getElementById('wk-thanks-bar');
+        if (d.user.thanks_banner) showThanksBar(document.getElementById('main-nav'));
+        else if (thanksBar) thanksBar.remove();
         // UI A/B: apply the user's opted-in theme + cache it so the pre-paint
         // snippet in <head> can set it instantly (no flash) on the next load.
         try { window.wkApplyTheme(d.user.ui_variant || 'classic'); } catch (_) {}

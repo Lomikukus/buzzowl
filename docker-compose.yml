@@ -96,7 +96,11 @@ services:
         INSTALL_TRANSCRIBE: "${INSTALL_TRANSCRIBE:-0}"
     container_name: buzzowl_server
     ports:
-      - "8000:8000"
+      # Loopback by default: on a laptop the app must not be reachable from the
+      # café Wi-Fi over plain HTTP. On a server, put a TLS reverse proxy or the
+      # tunnel profile in front; set BUZZOWL_BIND=0.0.0.0 in .env only if you
+      # really want port 8000 itself published.
+      - "${BUZZOWL_BIND:-127.0.0.1}:8000:8000"
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       # Optional untracked overlay (see docs): create config.local.yaml, then add
@@ -205,6 +209,11 @@ services:
         CAMOUFOX_VERSION: "135.0.1"
         CAMOUFOX_RELEASE: beta.24
     container_name: buzzowl_camofox
+    environment:
+      # Upstream ships automatic crash/hang telemetry (which sites failed, how)
+      # to the maintainers' endpoint, ON by default. Buzzowl promises no
+      # phone-home, and the sites an agent visits are its users' prospects.
+      - CAMOFOX_CRASH_REPORT_ENABLED=false
     ports:
       # Loopback only — agents reach it inside the compose network as camofox:9377.
       - "127.0.0.1:9377:9377"
@@ -265,6 +274,11 @@ services:
       - SEARXNG_URL=http://searxng:8080
       - BROWSER_SERVICE_URL=http://browser-service:3000
       - CAMOFOX_URL=http://camofox:9377
+      # LinkedIn job listings as a hiring signal (public postings, no account).
+      # 0 = never send a company name to linkedin.com.
+      - REACH_LINKEDIN=${REACH_LINKEDIN:-1}
+      - AGENT_STEER_AFTER_TOOL_CALLS=${AGENT_STEER_AFTER_TOOL_CALLS:-200}
+      - AGENT_MAX_RUN_MINUTES=${AGENT_MAX_RUN_MINUTES:-60}
       - AGENT_SERVICE_PORT=8001
       - AGENT_MAX_CONCURRENT=${AGENT_MAX_CONCURRENT:-2}
       - MAIN_SERVER_URL=http://server:8000

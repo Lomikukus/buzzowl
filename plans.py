@@ -21,6 +21,9 @@ with AGENT_SERVICE_TOKEN — rotating that token makes every stored org key
 unreadable. Ciphertext that no longer opens raises SecretDecryptError; callers
 treat it as "no key stored" and tell the admin to re-enter it (see
 docs/backup-restore.md).
+
+With neither value set there is no key at all: storing a secret raises
+SecretKeyMissingError instead of encrypting with a well-known constant.
 """
 
 from __future__ import annotations
@@ -67,7 +70,22 @@ class SecretDecryptError(Exception):
     """
 
 
-def _secret_material() -> bytes:
+class SecretKeyMissingError(SecretDecryptError):
+    """Neither BUZZOWL_SECRET_KEY nor agent_service_token is set — there is no
+    key to encrypt or decrypt with.
+
+    Earlier versions fell back to a constant baked into the source here, which
+    made every secret stored on such an install readable by anyone with a copy
+    of the database. A value encrypted that way no longer opens; enter it again
+    once BUZZOWL_SECRET_KEY is set.
+    """
+
+
+_NO_KEY_MSG = ("no encryption key configured — set BUZZOWL_SECRET_KEY "
+               "(openssl rand -hex 32) before storing secrets")
+
+
+def _raw_secret() -> str:
     raw = os.environ.get("BUZZOWL_SECRET_KEY", "")
     if not raw:
         try:
@@ -75,18 +93,33 @@ def _secret_material() -> bytes:
             raw = (context.config or {}).get("agent_service_token", "") or ""
         except Exception:
             raw = ""
+    return raw
+
+
+def secret_key_configured() -> bool:
+    """True when secrets can be encrypted (BUZZOWL_SECRET_KEY or the service token is set)."""
+    return bool(_raw_secret())
+
+
+def _secret_material() -> bytes:
+    raw = _raw_secret()
     if not raw:
-        raw = "buzzowl-insecure-dev-key"   # never used in a hardened install (token is required)
+        raise SecretKeyMissingError(_NO_KEY_MSG)
     return hashlib.sha256(raw.encode()).digest()   # 32 bytes → AES-256
 
 
 def encrypt_secret(plain: str) -> str:
-    """'sk-…' → 'enc:v1:<b64url(nonce|ct|tag)>' (AES-256-GCM). Idempotent on already-encrypted input."""
+    """'sk-…' → 'enc:v1:<b64url(nonce|ct|tag)>' (AES-256-GCM). Idempotent on already-encrypted input.
+
+    Raises SecretKeyMissingError when no encryption key is configured — a secret
+    is never stored under a key that is not secret.
+    """
     if not plain or plain.startswith(_ENC_PREFIX):
         return plain or ""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = _secret_material()
     nonce = os.urandom(12)
-    ct = AESGCM(_secret_material()).encrypt(nonce, plain.encode(), None)
+    ct = AESGCM(key).encrypt(nonce, plain.encode(), None)
     return _ENC_PREFIX + base64.urlsafe_b64encode(nonce + ct).decode().rstrip("=")
 
 
@@ -105,6 +138,8 @@ def decrypt_secret(token: str) -> str:
         b += "=" * (-len(b) % 4)
         raw = base64.urlsafe_b64decode(b)
         return AESGCM(_secret_material()).decrypt(raw[:12], raw[12:], None).decode()
+    except SecretKeyMissingError:
+        raise
     except Exception as exc:      # InvalidTag, bad base64, short buffer, …
         raise SecretDecryptError(
             "stored secret cannot be decrypted — the encryption key changed "

@@ -6,9 +6,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Match — Buzzowl</title>
-<script src="/static/components/navbar.js?v=20260817c"></script>
+<script src="/static/components/navbar.js?v=20261201c"></script>
 <script src="/static/components/mailtools.js?v=20260714a"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
+<script src="/static/components/safe-markdown.js?v=20261201a"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); font-size: 14px; line-height: 1.6; }
@@ -189,7 +191,10 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
           <span class="model-label">Synthesis model (Pi)</span>
           <select class="model-select" id="piModelSel"></select>
         </div>
-        <button class="btn btn-teal" id="runMatchBtn">Run Match Analysis</button>
+        <button class="btn btn-teal" id="runMatchBtn" title="Scores your products against what is already on file about this client. One model call, a few minutes.">Run Match Analysis</button>
+        <label title="First searches the web for more pain points (100+ steps, about ten times the tokens), then matches. Use it when the client's research is thin." style="font-size:0.72rem;color:var(--c-muted, #888);display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer">
+          <input type="checkbox" id="deepMatchChk"> research the web first
+        </label>
         <button class="btn" id="exportBtn" style="margin-left:auto">Export PDF</button>
         <button class="btn" id="mailBtn" style="display:none" onclick="window.openMailModal()">✉ Mail</button>
       </div>
@@ -417,8 +422,8 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
     let phaseTitle, phaseDetail, toolBadge = '';
 
     if (msRun) {
-      phaseTitle = 'Pi is synthesizing…';
-      phaseDetail = 'Building the product-fit report from the research findings.';
+      phaseTitle = 'Matching your products…';
+      phaseDetail = 'Reading what is already on file about this client and scoring each product against it. No new web research — this takes a few minutes.';
     } else if (pprRun) {
       phaseTitle = 'Researching this client…';
       const liveCount = research && research.reachable ? research.tool_calls_count : null;
@@ -493,7 +498,7 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
   }
 
   function renderReport(data, clientName) {
-    const html = marked.parse(data.content || '*(empty report)*');
+    const html = renderMarkdown(data.content || '*(empty report)*');
     const colorised = html
       .replace(/<h2>([^<]*Strong Fit[^<]*)<\/h2>/gi,   '<h2 class="fit-strong">$1</h2>')
       .replace(/<h2>([^<]*Potential Fit[^<]*)<\/h2>/gi, '<h2 class="fit-potential">$1</h2>')
@@ -602,6 +607,7 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
           research_model,
           pi_brain:     'openrouter',
           pi_model,
+          deep:         !!document.getElementById('deepMatchChk')?.checked,
         }),
       });
       if (!res.ok) {
@@ -1105,7 +1111,7 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
       if (hasReasoning || hasList) {
         let html = '';
         if (hasReasoning) {
-          try { html += marked.parse(d.sources_reasoning); }
+          try { html += renderMarkdown(d.sources_reasoning); }
           catch (_) { html += `<pre style="white-space:pre-wrap;font-size:0.74rem;color:var(--c-text2, #ccc);">${d.sources_reasoning}</pre>`; }
         }
         if (hasList) html += _renderSourcesList(d.sources_list, d.client_name);

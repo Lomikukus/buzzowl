@@ -14,7 +14,7 @@
   };
   const esc = s => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const md = a => (typeof marked !== 'undefined') ? marked.parse(a || '') : esc(a || '');
+  const md = a => (typeof renderMarkdown === 'function') ? renderMarkdown(a || '') : esc(a || '');
 
   function injectStyles() {
     if (document.getElementById('kbc-styles')) return;

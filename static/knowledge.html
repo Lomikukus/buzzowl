@@ -6,8 +6,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Buzzowl — Knowledge</title>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="/static/components/navbar.js?v=20260817c"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
+    <script src="/static/components/safe-markdown.js?v=20261201a"></script>
+    <script src="/static/components/navbar.js?v=20261201c"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -1080,7 +1082,7 @@
         }
 
         function replaceWithAI(thinkingWrap, answer, sources) {
-            thinkingWrap.innerHTML = `<div class="msg-bubble msg-ai">${marked.parse(answer)}</div>${pillsHtml(sources)}`;
+            thinkingWrap.innerHTML = `<div class="msg-bubble msg-ai">${renderMarkdown(answer)}</div>${pillsHtml(sources)}`;
             scrollBottom();
         }
 
@@ -1119,7 +1121,7 @@
             chatPlaceholder.style.display = 'none';
             const wrap = document.createElement('div');
             wrap.className = 'msg-wrap ai-wrap';
-            wrap.innerHTML = `<div class="msg-bubble msg-ai">${marked.parse(answer)}</div>${pillsHtml(sources)}`;
+            wrap.innerHTML = `<div class="msg-bubble msg-ai">${renderMarkdown(answer)}</div>${pillsHtml(sources)}`;
             chatMessages.appendChild(wrap);
             scrollBottom();
         }

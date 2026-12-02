@@ -6,9 +6,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Product — Buzzowl</title>
-<script src="/static/components/navbar.js?v=20260817c"></script>
+<script src="/static/components/navbar.js?v=20261201c"></script>
 <script src="/static/components/mailtools.js?v=20260714a"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
+<script src="/static/components/safe-markdown.js?v=20261201a"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); font-size: 14px; line-height: 1.6; }
@@ -739,7 +741,7 @@ function renderMessages(msgs) {
   const html = msgs.map(m => {
     const role = m.role === 'user' ? 'user' : 'ai';
     const time = m.created_at ? _relTime(m.created_at) : '';
-    const body = role === 'ai' ? marked.parse(m.content || '') : _esc(m.content);
+    const body = role === 'ai' ? renderMarkdown(m.content || '') : _esc(m.content);
     return `<div class="msg ${role}">
       <div class="msg-bubble">${body}</div>
       ${time ? `<div class="msg-time">${time}</div>` : ''}
@@ -754,7 +756,7 @@ function appendMessage(role, content) {
   const el = document.getElementById('chatMessages');
   const div = document.createElement('div');
   div.className = `msg ${role}`;
-  div.innerHTML = `<div class="msg-bubble">${role === 'ai' ? marked.parse(content || '') : _esc(content)}</div>`;
+  div.innerHTML = `<div class="msg-bubble">${role === 'ai' ? renderMarkdown(content || '') : _esc(content)}</div>`;
   el.appendChild(div);
   el.scrollTop = el.scrollHeight;
   return div;
@@ -992,8 +994,7 @@ async function markOutreach(docId, status, btn) {
 
 function _renderSources(raw) {
   if (!raw || !raw.trim()) return '';
-  try { return marked.parse(raw); }
-  catch (_) { return `<pre style="white-space:pre-wrap;font-size:0.74rem;color:var(--c-text2, #ccc);">${_esc(raw)}</pre>`; }
+  return renderMarkdown(raw);
 }
 
 function _renderSourcesList(list, clientName) {

@@ -121,6 +121,7 @@ def load_config() -> dict:
         ("agent_service_url_pi",     "AGENT_PI_URL"),
         ("searxng_url",              "SEARXNG_URL"),
         ("server_url",               "SERVER_URL"),
+        ("public_url",               "PUBLIC_URL"),
         ("transcription_mode",       "TRANSCRIPTION_MODE"),
         ("embed_backend",            "EMBED_BACKEND"),
         ("embed_url",                "EMBED_URL"),
@@ -214,6 +215,21 @@ async def _default_org_id() -> Optional[int]:
         return None
     org = await db_module.get_first_org()
     return org["id"] if org else None
+
+
+async def shared_deployment() -> bool:
+    """True when this install serves tenants that do not trust each other: more
+    than one org exists, or anyone can sign up (hosted.signup_enabled).
+
+    On a single-org install the org admin is the operator; on a shared one they
+    are a tenant, and tenant input (LLM base_url, platform settings) must not be
+    able to reach or change anything that belongs to the whole server.
+    """
+    if bool(((config or {}).get("hosted") or {}).get("signup_enabled")):
+        return True
+    if not DB_AVAILABLE or db_module is None:
+        return False
+    return len(await db_module.list_orgs()) > 1
 
 
 # ---------------------------------------------------------------------------

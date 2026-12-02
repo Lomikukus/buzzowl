@@ -6,7 +6,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Products — Buzzowl</title>
-<script src="/static/components/navbar.js?v=20260817c"></script>
+<script src="/static/components/navbar.js?v=20261201c"></script>
 <script src="/static/components/mailtools.js?v=20260714a"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -190,7 +190,9 @@ textarea.detail-input { resize: vertical; min-height: 52px; }
 .toggle-btn.on { border-color: var(--c-accent, #4ec9b0); color: var(--c-accent, #4ec9b0); background: var(--c-accenttint, #1a3a2e); }
 .toggle-btn:hover { border-color: var(--c-accent, #4ec9b0); color: var(--c-accent, #4ec9b0); }
 </style>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
+<script src="/static/components/safe-markdown.js?v=20261201a"></script>
 </head>
 <body>
 <div class="page">
@@ -525,26 +527,20 @@ function renderBanner() {
     document.getElementById(id).style.display = 'none';
   });
 
+  // Whether a long "researching" is stuck or simply still working is decided by
+  // the first status poll (it knows if a run is behind it), not by the clock here.
   if (st === 'researching') {
-    if (_isStaleStatus((_state.company || {}).updated_at)) {
-      _showStuckBanner();
-    } else {
-      banner.style.display = 'block';
-      document.getElementById('bannerResearching').style.display = 'block';
-      startPolling();
-    }
+    banner.style.display = 'block';
+    document.getElementById('bannerResearching').style.display = 'block';
+    startPolling();
   } else if (st === 'products_found') {
     banner.style.display = 'block';
     document.getElementById('bannerProductsFound').style.display = 'block';
     renderProductCheckboxes();
   } else if (st === 'deep_researching') {
-    if (_isStaleStatus((_state.company || {}).updated_at)) {
-      _showStuckBanner();
-    } else {
-      banner.style.display = 'block';
-      document.getElementById('bannerDeepResearching').style.display = 'block';
-      startPolling();
-    }
+    banner.style.display = 'block';
+    document.getElementById('bannerDeepResearching').style.display = 'block';
+    startPolling();
   } else if (st === 'deep_research_done') {
     banner.style.display = 'block';
     document.getElementById('bannerVerify').style.display = 'block';
@@ -580,19 +576,21 @@ function stopPolling() {
 
 async function pollStatus() {
   _state.pollCount++;
-  if (_state.pollCount >= _POLL_MAX) {
+  const r = await _api('GET', '/api/seller/research/status');
+  if (!r || !r.ok) return;
+  const d = await r.json();
+  const prev = (_state.company || {}).research_status;
+  // A run that is still going is not stuck, however long it takes (they run
+  // for 10–20 minutes): only give up when no run is behind the status any more.
+  const working = !!(d.progress && d.progress.active);
+  if (!working && _state.pollCount >= _POLL_MAX) {
     stopPolling();
     _showStuckBanner();
     return;
   }
 
-  const r = await _api('GET', '/api/seller/research/status');
-  if (!r || !r.ok) return;
-  const d = await r.json();
-  const prev = (_state.company || {}).research_status;
-
-  // Stale status: same researching state for >12 min → show stuck banner immediately
-  if ((prev === 'researching' || prev === 'deep_researching') &&
+  // Stale status: same researching state for >12 min and no run behind it → stuck
+  if (!working && (prev === 'researching' || prev === 'deep_researching') &&
       d.research_status === prev && _isStaleStatus(d.status_updated_at)) {
     stopPolling();
     _showStuckBanner();
@@ -611,11 +609,19 @@ async function pollStatus() {
     renderPage();
   } else if (prev === 'researching') {
     const el = document.getElementById('bannerResearchingStatus');
-    if (el) el.textContent = `Mapping catalog… (${d.product_count || 0} products found so far)`;
+    if (el) el.textContent = `Mapping catalog… ${_progressText(d.progress)}`;
   } else if (prev === 'deep_researching') {
     const el = document.getElementById('bannerDeepStatus');
-    if (el) el.textContent = `Deep research running… (${d.product_count || 0} products)`;
+    if (el) el.textContent = `Deep research running… ${_progressText(d.progress)}`;
   }
+}
+
+// "34 pages and searches so far · 6 min" — what the run behind the spinner has done.
+function _progressText(p) {
+  if (!p || !p.active) return '';
+  if (p.waiting) return 'waiting for a free slot — other runs are ahead of this one.';
+  const mins = p.minutes ? ` · ${p.minutes} min` : '';
+  return `${p.steps} pages and searches so far${mins}. This usually takes 10–20 minutes; you can leave this page.`;
 }
 
 function _showStuckBanner() {
@@ -1284,8 +1290,7 @@ async function generateMultiMail(clientNamesOverride) {
 
 function _renderSources(raw) {
   if (!raw || !raw.trim()) return '';
-  try { return marked.parse(raw); }
-  catch (_) { return `<pre style="white-space:pre-wrap;font-size:0.74rem;color:var(--c-text2, #ccc);">${_esc(raw)}</pre>`; }
+  return renderMarkdown(raw);
 }
 
 // ── Outreach outcome tracking (thesis evaluation: did the mail convert?) ──

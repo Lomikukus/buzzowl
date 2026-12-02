@@ -5,10 +5,22 @@ Fixtures defined here are available to all test modules automatically.
 """
 
 import json
+import os
 import shutil
 from pathlib import Path
 
 import pytest
+
+# ---------------------------------------------------------------------------
+# Never reach a running stack
+# ---------------------------------------------------------------------------
+# The suite loads the project's real .env (context.py), service token included.
+# With the compose stack up, the agent service listens on localhost:8001 — the
+# config default — so a test that creates a client ("ACME GmbH") fired real
+# research runs there: rows in the live database, and model spend once a key is
+# saved. Point the suite at a closed port instead. Set before context is
+# imported; load_dotenv() does not override an existing variable.
+os.environ["AGENT_PI_URL"] = "http://127.0.0.1:9"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -19,6 +31,21 @@ FIXTURE_SESSION_DIR = FIXTURES / "sessions" / "fixture_session"
 FIXTURE_TRANSCRIPT = FIXTURES / "transcripts" / "acme_gmbh.txt"
 FIXTURE_SUMMARY = FIXTURES / "summaries" / "acme_gmbh.md"
 FIXTURE_SESSION_ID = "20260101-120000"
+
+
+# ---------------------------------------------------------------------------
+# netguard: no DNS in the suite
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _netguard_offline(request, monkeypatch):
+    """netguard.check_public_url() resolves hostnames. Tests use made-up hosts and
+    must not touch the network, so the check is a no-op here — except for tests
+    marked `netguard`, which exercise the real check with a stubbed resolver."""
+    if request.node.get_closest_marker("netguard"):
+        return
+    import netguard
+    monkeypatch.setattr(netguard, "check_public_url", lambda url: None)
 
 
 # ---------------------------------------------------------------------------

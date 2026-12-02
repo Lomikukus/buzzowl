@@ -222,3 +222,43 @@ class TestInternalCreateTask:
             )
         assert resp.status_code == 401
         mock_ct.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# A blank agent_service_token must never mean "open"
+# ---------------------------------------------------------------------------
+
+class TestBlankTokenFailsClosed:
+    """Every service-token endpoint is disabled (401) when no token is configured."""
+
+    CASES = [
+        ("routers.agents",    "post", "/api/agents/internal/run", {"agent_type": "research", "subject": "Acme", "org_id": 1}),
+        ("routers.agents",    "post", "/api/agents/callback",     {"run_id": 1, "status": "done"}),
+        ("routers.benchmark", "post", "/api/test/benchmark/osint?client=Acme", None),
+        ("routers.internal",  "post", "/api/internal/tasks",      {"org_id": 1, "title": "x"}),
+    ]
+
+    @pytest.mark.parametrize("module,method,path,body", CASES)
+    def test_blank_token_is_401(self, app_client, monkeypatch, module, method, path, body):
+        monkeypatch.delenv("ALLOW_INSECURE_INTERNAL", raising=False)
+        with (
+            patch(f"{module}.config") as mock_cfg,
+            patch("routers.agents._fire_agent_service", new_callable=AsyncMock) as fire,
+        ):
+            mock_cfg.get = _cfg(token="")
+            kwargs = {"json": body} if body is not None else {}
+            # no header, an empty bearer, and a guessed value are all rejected
+            for headers in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer anything"}):
+                resp = getattr(app_client, method)(path, headers=headers, **kwargs)
+                assert resp.status_code == 401, (path, headers, resp.text)
+        fire.assert_not_called()
+
+    @pytest.mark.parametrize("module,method,path,body", CASES)
+    def test_wrong_token_is_401(self, app_client, monkeypatch, module, method, path, body):
+        monkeypatch.delenv("ALLOW_INSECURE_INTERNAL", raising=False)
+        with patch(f"{module}.config") as mock_cfg:
+            mock_cfg.get = _cfg(token="secret")
+            kwargs = {"json": body} if body is not None else {}
+            for headers in ({}, {"Authorization": "Bearer nope"}, {"Authorization": "secret"}):
+                resp = getattr(app_client, method)(path, headers=headers, **kwargs)
+                assert resp.status_code == 401, (path, headers, resp.text)

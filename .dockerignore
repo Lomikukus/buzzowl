@@ -18,3 +18,8 @@ tests
 *.mp3
 *.m4a
 .git
+# host-side installer: not needed in the image, and editing it must not rebuild the server
+install.sh
+install.ps1
+install.cmd
+docker-compose.https.yml

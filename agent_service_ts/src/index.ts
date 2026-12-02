@@ -348,7 +348,13 @@ const start = async () => {
       );
       if (res.rowCount) console.log(`[pi-agent] marked ${res.rowCount} orphaned run(s) as failed`);
     } catch (err) {
-      console.warn('[pi-agent] orphan cleanup failed (non-fatal):', err);
+      // 42P01 = table missing: a fresh install, where this service starts before
+      // the server has applied the schema. Nothing can be orphaned yet.
+      if ((err as { code?: string })?.code === '42P01') {
+        console.log('[pi-agent] orphan cleanup skipped — database schema not created yet (first start)');
+      } else {
+        console.warn('[pi-agent] orphan cleanup failed (non-fatal):', err);
+      }
     }
 
     // Security posture, announced at boot like the Python server does.

@@ -37,3 +37,4 @@ jobs:
           cache-dependency-path: agent_service_ts/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: npm test

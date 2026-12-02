@@ -12,6 +12,7 @@ Covers:
 
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -28,6 +29,7 @@ from pydantic import BaseModel
 import autonomy
 import context
 import llm
+import netguard
 from context import (
     BASE_DIR,
     DB_AVAILABLE,
@@ -395,6 +397,7 @@ def _promote_session(session_id: str) -> dict:
                             org_id=org_id, name=canonical,
                             metadata={"last_activity": date_str, "confidence": confidence},
                             embedding=c_emb, date_str=date_str, created_by=created_by,
+                            meeting=True,          # a transcript is a meeting with this client
                         )
                     )
                     if doc_db_id and doc_db_id > 0 and client_db_id and client_db_id > 0:
@@ -422,6 +425,7 @@ def _promote_session(session_id: str) -> dict:
                             org_id=org_id, name=canonical_p,
                             metadata={"role": prole, "company": pcompany or "", "confidence": pconf},
                             embedding=p_emb, client_id=c_id, date_str=date_str, created_by=created_by,
+                            meeting=True,
                         )
                     )
                     if doc_db_id and doc_db_id > 0 and contact_db_id and contact_db_id > 0:
@@ -536,6 +540,7 @@ async def _trigger_enrichment(session_id: str, org_id: Optional[int]) -> None:
                         client_id=client_id_for_contacts,
                         date_str=date_str,
                         created_by=None,
+                        meeting=True,
                     )
                     console.print(f"[dim]Contact upserted: {pname} ({role})[/dim]")
                 except Exception as ce:
@@ -1112,13 +1117,20 @@ async def _fetch_page_text(url: str, max_chars: int = 9000, wait_ms: int = 1500)
     """Fetch a page's visible text. Plain GET first; falls back to the
     browser-service for JS-rendered pages (ATS/careers pages often need it —
     pass a larger wait_ms so the job listings have time to load).
-    Returns normalized text (possibly '')."""
+    Returns normalized text (possibly '').
+
+    Public addresses only: the URL is user- or agent-supplied, so a non-public
+    target (localhost, the compose network, a metadata endpoint) yields ''.
+    """
+    if not await netguard.ais_public_url(url):
+        console.print(f"[yellow]fetch refused (non-public address): {url[:120]}[/yellow]")
+        return ""
     text = ""
     try:
         async with httpx.AsyncClient(
-            timeout=12.0, follow_redirects=True, headers={"User-Agent": _SOURCE_UA},
+            timeout=12.0, headers={"User-Agent": _SOURCE_UA},
         ) as http:
-            resp = await http.get(url)
+            resp = await netguard.safe_httpx_get(http, url)
             if resp.status_code == 200:
                 text = _HTML_TAG_RE.sub(" ", resp.text)
     except Exception:
@@ -1132,7 +1144,14 @@ async def _fetch_page_text(url: str, max_chars: int = 9000, wait_ms: int = 1500)
                     f"{browser_url}/fetch", json={"url": url, "max_chars": max_chars, "wait_ms": wait_ms},
                 )
                 if resp.status_code == 200:
-                    text = resp.json().get("text", "")
+                    data = resp.json()
+                    # the browser follows redirects itself — if it landed on a
+                    # non-public address, do not use what it read
+                    final_url = data.get("final_url")
+                    if isinstance(final_url, str) and final_url and not await netguard.ais_public_url(final_url):
+                        console.print(f"[yellow]fetch refused (redirected to a non-public address): {url[:120]}[/yellow]")
+                    else:
+                        text = data.get("text", "")
         except Exception:
             pass
 
@@ -1653,9 +1672,9 @@ async def _fetch_page_raw(url: str, wait_ms: int = 1500, max_chars: int = 18000)
     html = ""
     try:
         async with httpx.AsyncClient(
-            timeout=12.0, follow_redirects=True, headers={"User-Agent": _SOURCE_UA},
+            timeout=12.0, headers={"User-Agent": _SOURCE_UA},
         ) as http:
-            resp = await http.get(url)
+            resp = await netguard.safe_httpx_get(http, url)   # public addresses only
             if resp.status_code == 200:
                 html = resp.text
     except Exception:
@@ -1738,9 +1757,9 @@ async def _sitemap_job_urls(base_url: str, limit: int = 130) -> list[tuple[str, 
     async def _get(u: str) -> str:
         try:
             async with httpx.AsyncClient(
-                timeout=12.0, follow_redirects=True, headers={"User-Agent": _SOURCE_UA},
+                timeout=12.0, headers={"User-Agent": _SOURCE_UA},
             ) as http:
-                r = await http.get(u)
+                r = await netguard.safe_httpx_get(http, u)   # public addresses only
                 return r.text if r.status_code == 200 and "xml" in r.headers.get("content-type", "") + r.text[:100] else ""
         except Exception:
             return ""
@@ -2720,7 +2739,8 @@ async def _start_heartbeat_scheduler() -> None:
     # (links chats to users via /start <code>; answers linked users from their org).
     try:
         import notifications as _tg
-        if _tg.polling_enabled():
+        # scheduled even without a token: one can be saved in Settings later
+        if _tg.polling_wanted():
             context._scheduler.add_job(_tg.poll_updates, "interval", id="telegram_poll",
                                        seconds=15, misfire_grace_time=20, coalesce=True, max_instances=1)
             job_count += 1
@@ -3114,19 +3134,83 @@ async def _pipeline_sweep_loop() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Staged-session access control
+# ---------------------------------------------------------------------------
+
+# Session ids are directory names under data/raw and data/staged, so they must
+# never carry a path separator or a dot.
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _valid_session_id(session_id: str) -> bool:
+    return bool(_SESSION_ID_RE.match(session_id or ""))
+
+
+def _session_owner_org(meta: Optional[dict], default_org_id: Optional[int]) -> Optional[int]:
+    """Org that owns a staged session.
+
+    The org is stamped into the metadata when the session is staged. Sessions
+    staged before that carry none and belong to the first org — the same
+    fallback _promote_session uses when it indexes them.
+    """
+    raw = (meta or {}).get("org_id")
+    if raw:
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+    return default_org_id
+
+
+async def _require_session_access(session_id: str, caller: dict) -> Optional[dict]:
+    """Return the session metadata if `caller` may touch this session, else 404.
+
+    A session of another org answers 404, not 403, so its existence does not
+    leak. A service caller (agent_service_token) is not bound to one org.
+    """
+    if not _valid_session_id(session_id):
+        raise HTTPException(status_code=404, detail="Session not found")
+    meta = _read_session_metadata(session_id)
+    if caller.get("service"):
+        return meta
+    owner = _session_owner_org(meta, await context._default_org_id())
+    if owner is None or owner != caller.get("org_id"):
+        raise HTTPException(status_code=404, detail="Session not found")
+    return meta
+
+
+async def _user_or_service(request: Request) -> dict:
+    """Dependency: a logged-in user, or the internal service token.
+
+    The service token lets the local MCP server promote sessions; it is only
+    accepted when one is configured, never when it is blank.
+    """
+    auth = request.headers.get("authorization", "")
+    svc_token = config.get("agent_service_token", "")
+    if svc_token and auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip().encode(), svc_token.encode()):
+        return {"service": True, "org_id": None}
+    return await current_user(request, auth or None)
+
+
+# ---------------------------------------------------------------------------
 # API routes
 # ---------------------------------------------------------------------------
 
 @router.get("/api/pipeline/staged")
-async def list_pipeline_staged():
+async def list_pipeline_staged(user: dict = Depends(current_user)):
+    """Staged sessions of the caller's org only."""
     staged_dir = BASE_DIR / "data" / "staged"
     if not staged_dir.exists():
         return {"sessions": []}
+    default_org_id = await context._default_org_id()
     sessions = []
     for session_dir in sorted(staged_dir.iterdir(), reverse=True):
         if not session_dir.is_dir():
             continue
         meta = _read_session_metadata(session_dir.name)
+        owner = _session_owner_org(meta, default_org_id)
+        if owner is None or owner != user["org_id"]:
+            continue
         sessions.append(
             meta or {"session_id": session_dir.name, "status": "staged", "title": None, "created_at": None}
         )
@@ -3134,24 +3218,25 @@ async def list_pipeline_staged():
 
 
 @router.get("/api/pipeline/staged/{session_id}")
-async def get_pipeline_session(session_id: str):
-    meta = _read_session_metadata(session_id)
+async def get_pipeline_session(session_id: str, user: dict = Depends(current_user)):
+    meta = await _require_session_access(session_id, user)
     if not meta:
         raise HTTPException(status_code=404, detail="Session not found")
     return meta
 
 
 @router.get("/api/transcript/session/{session_id}")
-async def get_transcript_session(session_id: str):
+async def get_transcript_session(session_id: str, user: dict = Depends(current_user)):
     """Poll processing status of an ingest session. Used by the Mac app for reconnect."""
-    meta = _read_session_metadata(session_id)
+    meta = await _require_session_access(session_id, user)
     if not meta:
         raise HTTPException(status_code=404, detail="Session not found")
     return meta
 
 
 @router.post("/api/pipeline/staged/{session_id}/promote")
-async def promote_pipeline_session(session_id: str):
+async def promote_pipeline_session(session_id: str, caller: dict = Depends(_user_or_service)):
+    await _require_session_access(session_id, caller)
     loop = asyncio.get_event_loop()
     try:
         return await loop.run_in_executor(executor, _promote_session, session_id)
@@ -3161,11 +3246,12 @@ async def promote_pipeline_session(session_id: str):
 
 
 @router.post("/api/export")
-async def export_to_obsidian(body: dict):
+async def export_to_obsidian(body: dict, user: dict = Depends(current_user)):
     """Backward-compat endpoint — delegates to _promote_session."""
-    session_id = body.get("session_id", "").strip()
+    session_id = str(body.get("session_id") or "").strip()
     if not session_id:
         return {"ok": False, "error": "session_id required"}
+    await _require_session_access(session_id, user)
     loop = asyncio.get_event_loop()
     try:
         return await loop.run_in_executor(executor, _promote_session, session_id)
@@ -3187,8 +3273,8 @@ async def ingest_transcript_chunk(body: _TranscriptChunk, request: Request):
 
     Chunks are buffered in memory. On is_final=True the full transcript is staged
     and the standard enrichment pipeline fires — identical to a browser recording session.
-    Auth: Bearer user session token (same as current_user). Dev-mode open when DB unavailable
-    and agent_service_token is blank.
+    Auth: Bearer user session token (same as current_user). Open only when there
+    is no database at all (nothing to authenticate against, no org to write into).
     """
     auth_header = request.headers.get("Authorization", "")
     org_id: Optional[int] = None
@@ -3201,7 +3287,7 @@ async def ingest_transcript_chunk(body: _TranscriptChunk, request: Request):
             if not user:
                 raise HTTPException(status_code=401, detail="Invalid or expired token")
             org_id = user["org_id"]
-    elif config.get("agent_service_token", ""):
+    elif DB_AVAILABLE or config.get("agent_service_token", ""):
         raise HTTPException(status_code=401, detail="Authorization required")
 
     if org_id is None:
@@ -3259,6 +3345,7 @@ async def ingest_transcript_chunk(body: _TranscriptChunk, request: Request):
         "promoted_at":      None,
         "error":            None,
         "source":           "app",
+        "org_id":           org_id,
         "created_by":       user["id"] if user else None,
         "created_by_name":  user.get("display_name") or user.get("username") if user else None,
     })
@@ -3295,6 +3382,7 @@ async def create_text_session(body: dict, user: dict = Depends(current_user)):
         "created_at": now.isoformat(), "duration_s": 0,
         "speakers": 1, "language": language,
         "title": title, "visibility": visibility, "entities": None, "agent_run_id": None,
+        "org_id": user["org_id"],
     })
 
     org_id = user["org_id"]

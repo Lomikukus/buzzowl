@@ -1010,6 +1010,28 @@ async def compute_opportunity_scores(
 # Endpoints
 # ---------------------------------------------------------------------------
 
+async def refresh_queues_for_client(org_id: int, client_name: str) -> int:
+    """Recompute the Today queue of everyone who owns this client — called when
+    new material about the client lands (its match report), so a seller does
+    not have to press Refresh to see it. Returns the number of queues rebuilt."""
+    client = await db_module.get_client(org_id, client_name)
+    if not client:
+        return 0
+    owners: set[int] = set()
+    if client.get("created_by"):
+        owners.add(int(client["created_by"]))
+    meta = client.get("metadata") or {}
+    if isinstance(meta, dict):
+        for oid in (meta.get("owner_ids") or []):
+            try:
+                owners.add(int(oid))
+            except (TypeError, ValueError):
+                pass
+    for oid in sorted(owners):
+        await compute_nba_queue(org_id, owner_id=oid)
+    return len(owners)
+
+
 @router.get("/api/next-actions")
 async def get_next_actions(limit: int = 0, user: dict = Depends(current_user)):
     if not DB_AVAILABLE:

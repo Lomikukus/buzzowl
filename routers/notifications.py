@@ -10,11 +10,11 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 import notifications as _notify
 from context import DB_AVAILABLE, config, db_module
-from routers.auth import current_user
+from routers.auth import current_user, require_platform_admin
 
 router = APIRouter()
 logger = logging.getLogger("whisper.notifications_router")
@@ -49,14 +49,65 @@ async def get_status(user: dict = Depends(current_user)):
         "kinds": list(_notify.KINDS),
         "polling": _notify.polling_enabled(),
         "admin_chat_configured": _notify._admin_chat_configured(),
+        # where the bot token comes from, and whether this user may set it here
+        "token_source": _notify.token_source(),
+        "can_set_token": await _may_set_token(user),
     }
+
+
+async def _may_set_token(user: dict) -> bool:
+    """One bot serves the whole install, so only its operator may set the token:
+    the admin of a single-workspace install (see require_platform_admin)."""
+    try:
+        await require_platform_admin(user)
+        return True
+    except HTTPException:
+        return False
+
+
+@router.post("/api/notifications/telegram/bot")
+async def set_bot_token(body: dict, user: dict = Depends(current_user)):
+    """Save the Telegram bot token from Settings: checked with Telegram first,
+    then stored encrypted. Never returned again."""
+    await require_platform_admin(user)
+    if not DB_AVAILABLE:
+        raise HTTPException(status_code=503, detail="DB unavailable")
+    token = str((body or {}).get("token") or "").strip()
+    if not _notify.looks_like_bot_token(token):
+        raise HTTPException(status_code=400, detail="That does not look like a bot token. "
+                            "@BotFather gives you one like 123456789:AA… — paste all of it.")
+    import plans
+    if not plans.secret_key_configured():
+        raise HTTPException(status_code=503, detail="This server has no encryption key yet, "
+                            "so it cannot store the token safely.")
+    loop = asyncio.get_event_loop()
+    ok, info = await loop.run_in_executor(None, _notify.check_bot_token, token)
+    if not ok:
+        raise HTTPException(status_code=400, detail=info)
+    await db_module.update_org_settings(user["org_id"], {"telegram": {
+        "bot_token": plans.encrypt_secret(token), "bot_username": info,
+        "saved_at": datetime.now(timezone.utc).isoformat()}})
+    await _notify.refresh_stored_token()
+    return {"ok": True, "bot_username": info, "token_source": _notify.token_source(),
+            "overridden_by_env": _notify.token_source() == "env"}
+
+
+@router.delete("/api/notifications/telegram/bot")
+async def clear_bot_token(user: dict = Depends(current_user)):
+    """Forget the token saved in Settings (a TELEGRAMBOT in .env is not touched)."""
+    await require_platform_admin(user)
+    if not DB_AVAILABLE:
+        raise HTTPException(status_code=503, detail="DB unavailable")
+    await db_module.update_org_settings(user["org_id"], {"telegram": {}})
+    await _notify.refresh_stored_token()
+    return {"ok": True, "token_source": _notify.token_source()}
 
 
 @router.post("/api/notifications/telegram/link")
 async def start_telegram_link(user: dict = Depends(current_user)):
     """One-time code + t.me deep link; the bot completes the link on /start <code>."""
     if not _notify._configured():
-        return {"ok": False, "error": "Telegram bot not configured on this install (TELEGRAMBOT)"}
+        return {"ok": False, "error": "No Telegram bot is set up yet. An admin can add one in Settings › Notifications."}
     return {"ok": True, **(await _notify.start_link(user["id"]))}
 
 

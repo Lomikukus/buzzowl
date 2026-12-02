@@ -506,12 +506,21 @@ class TestUpsertClient:
         assert cid > 0
 
     async def test_upsert_increments_session_count(self, db, seed):
+        """A session is a meeting: the transcript pipeline upserts with meeting=True."""
+        oid = seed["org"]["id"]
+        await db.upsert_client(oid, "Globex Corp", {"industry": "energy"}, FAKE_EMBEDDING, meeting=True)
+        await db.upsert_client(oid, "Globex Corp", {"region": "west"}, FAKE_EMBEDDING, meeting=True)
+
+        client = await db.get_client(oid, "Globex Corp")
+        assert client["session_count"] == 2
+
+    async def test_adding_a_client_by_hand_is_not_a_meeting(self, db, seed):
         oid = seed["org"]["id"]
         await db.upsert_client(oid, "Globex Corp", {"industry": "energy"}, FAKE_EMBEDDING)
         await db.upsert_client(oid, "Globex Corp", {"region": "west"}, FAKE_EMBEDDING)
 
         client = await db.get_client(oid, "Globex Corp")
-        assert client["session_count"] == 2
+        assert client["session_count"] == 0
 
     async def test_upsert_merges_metadata(self, db, seed):
         oid = seed["org"]["id"]
@@ -565,9 +574,9 @@ class TestListClients:
     async def test_ordered_by_session_count_desc(self, db, seed):
         oid = seed["org"]["id"]
         # "Busy" gets two sessions, "Quiet" gets one.
-        await db.upsert_client(oid, "Quiet", {}, [])
-        await db.upsert_client(oid, "Busy", {}, [])
-        await db.upsert_client(oid, "Busy", {}, [])
+        await db.upsert_client(oid, "Quiet", {}, [], meeting=True)
+        await db.upsert_client(oid, "Busy", {}, [], meeting=True)
+        await db.upsert_client(oid, "Busy", {}, [], meeting=True)
 
         results = await db.list_clients(oid)
         assert results[0]["name"] == "Busy"

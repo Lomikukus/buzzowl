@@ -25,15 +25,21 @@ telemetry, no phone-home.
 
 | Goes to | What exactly | How to avoid it |
 |---|---|---|
-| Your LLM provider (OpenRouter, OpenAI, Anthropic …) | the prompt: client profile, research snippets, meeting text, mail drafts — whatever the task needs | run a local model (Ollama/LM Studio) via `base_url`; then nothing leaves |
+| Your LLM provider (OpenRouter, OpenAI, Anthropic, Google, OpenCode Go …) | the prompt: client profile, research snippets, meeting text, mail drafts — whatever the task needs | run a local model (Ollama/LM Studio) via `base_url`; then nothing leaves |
 | SearXNG → the search engines it queries | search terms, i.e. company and person names | self-host SearXNG (the default) and pick engines deliberately |
 | Websites the agent fetches | a normal page request from your IP (the browser container) | disable the browser stack; it still fetches over plain HTTP |
+| LinkedIn (public job listings) | the company name the agent is researching, as a job-search query, from your IP — no account, no cookies | set `REACH_LINKEDIN=0` in `.env` |
+| GitHub (only when you click "Report on GitHub") | the feedback text you typed, as a pre-filled public issue you review before submitting | use "Send" instead: it keeps feedback inside your install |
 | Your SMTP/IMAP provider | outreach mails and replies | your own mail server |
-| Telegram (only if configured) | notification texts and research reports you asked for | leave `TELEGRAMBOT` empty |
+| Telegram (only if a bot token is saved in Settings › Notifications, or set as `TELEGRAMBOT`) | notification texts and research reports you asked for — these name clients; saving the token asks Telegram once which bot it belongs to | save no bot token; each person also chooses whether to connect a chat |
+| Let's Encrypt (only with `./install.sh --domain`) | the domain name of your install, which then appears in public certificate logs; no client data | use an SSH tunnel instead of a public address, or your own certificate in front |
 | A sharing partner (only if you share a client) | that client's profile, research, findings, signals — never contacts, notes, meetings, mails, deals, tasks | do not share, or share fewer clients |
 
-Nothing else is transmitted. The database port is not published, and the browser
-and agent containers listen on loopback only.
+Nothing else is transmitted. The database port is not published, and the web UI,
+the browser and the agent containers listen on loopback only (`BUZZOWL_BIND`
+changes that for the web UI). The bundled browser (camofox) ships crash
+telemetry to its maintainers upstream; Buzzowl switches it off
+(`CAMOFOX_CRASH_REPORT_ENABLED=false` in `docker-compose.yml`) — keep it off.
 
 ## The GDPR picture for an EU operator
 

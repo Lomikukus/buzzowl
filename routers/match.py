@@ -38,6 +38,9 @@ class MatchRunRequest(BaseModel):
     hermes_model: Optional[str] = None
     pi_brain: Optional[str] = None
     pi_model: Optional[str] = None
+    # True: search the web for more pain points first (100+ tool calls), then match.
+    # Default: match against what is already on file about the client.
+    deep: bool = False
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -117,7 +120,12 @@ async def _fire_pain_point_research(
 
 @router.post("/api/match/run")
 async def run_match(body: MatchRunRequest, user: dict = Depends(current_user)):
-    """Trigger a full match cycle for a client (Pi pain-point research → Pi synthesis)."""
+    """Match the seller's products against a client.
+
+    The match is written from what is already on file about the client (its
+    summary, its news and the stored findings) — one model call. `deep: true`
+    first searches the web for more pain points. A client with nothing on file
+    gets its summary and news researched first; the match follows by itself."""
     if not DB_AVAILABLE:
         raise HTTPException(status_code=503, detail="DB unavailable")
 
@@ -142,13 +150,52 @@ async def run_match(body: MatchRunRequest, user: dict = Depends(current_user)):
     client_name = client_row["name"]
 
     try:
-        result = await _fire_pain_point_research(
-            org_id, client_name, research_brain, research_model, pi_brain, pi_model
-        )
+        if body.deep:
+            result = await _fire_pain_point_research(
+                org_id, client_name, research_brain, research_model, pi_brain, pi_model
+            )
+            return {"run_id": result["run_id"], "status": "researching", "mode": "deep",
+                    "client_name": client_name}
+
+        from routers.agents import fire_match_from_knowledge
+        result = await fire_match_from_knowledge(
+            org_id, client_name, trigger_type="manual", triggered_by=user["id"],
+            pi_brain=pi_brain, pi_model=pi_model)
+        if result is not None:
+            return {"run_id": result["run_id"], "status": "researching", "mode": "knowledge",
+                    "evidence_documents": result["evidence_count"], "reports_used": result["report_count"],
+                    "client_name": client_name}
+
+        # Nothing on file yet: research the client (summary + news); the match
+        # is written when both runs have finished.
+        from routers.pipeline import _trigger_osint, _trigger_research
+        asyncio.create_task(_trigger_osint(client_name, org_id))
+        asyncio.create_task(_trigger_research(client_name, org_id))
+        async with db_module._pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE clients SET metadata = metadata || $2 WHERE org_id = $1 AND id = $3",
+                org_id, {"match_status": "researching", "match_error": None}, client_row["id"],
+            )
+        return {"run_id": None, "status": "researching", "mode": "research_first",
+                "client_name": client_name}
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail=f"Agent service unavailable: {exc}")
 
-    return {"run_id": result["run_id"], "status": "researching", "client_name": client_name}
+
+@router.get("/api/match/evidence/{client_name:path}")
+async def match_evidence(client_name: str, user: dict = Depends(current_user)):
+    """What a match for this client would be written from — the documents
+    retrieved per product. Read-only; no model call."""
+    if not DB_AVAILABLE:
+        raise HTTPException(status_code=503, detail="DB unavailable")
+    client = await db_module.get_client(user["org_id"], client_name)
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+    from routers.agents import build_match_task
+    task, evidence = await build_match_task(user["org_id"], client)
+    return {"client_name": client["name"], "evidence_documents": evidence["evidence_count"],
+            "reports_used": evidence["report_count"], "task_chars": len(task),
+            "evidence": evidence["text"]}
 
 
 @router.get("/api/match/status/{client_name:path}")

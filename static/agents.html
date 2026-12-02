@@ -7,7 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Buzzowl — Agent Dashboard</title>
     <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
-    <script src="/static/components/navbar.js?v=20260817c"></script>
+    <script src="/static/components/navbar.js?v=20261201c"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -1406,7 +1406,7 @@ function renderRunsSidebar(runs) {
         const statusCol = { running:'#569cd6', done:'#4ec9b0', failed:'#f14c4c', pending:'#666' }[r.status] || '#666';
         return `<div class="ar-card ${isPi ? 'pi-card' : ''}" onclick="selectRun(${r.id}); switchFeedTab('runs')">
             <div class="ar-subject">${esc(subject)}</div>
-            <div class="ar-meta" style="color:${statusCol}">${r.status} · ${tc} calls · ${elapsed}</div>
+            <div class="ar-meta" style="color:${statusCol}">${r.status === 'pending' ? 'waiting for a free slot' : `${r.status} · ${tc} calls`} · ${elapsed}</div>
         </div>`;
     }).join('');
 }
@@ -1443,7 +1443,7 @@ function renderTcStream(run) {
     }
     const tcs = Array.isArray(run.tool_calls) ? run.tool_calls : [];
     if (!tcs.length) {
-        el.innerHTML = `<div class="tc-empty">${run.status === 'running' ? 'Waiting for first tool call…' : 'No tool calls recorded.'}</div>`;
+        el.innerHTML = `<div class="tc-empty">${run.status === 'pending' ? 'Waiting for a free slot — other runs are ahead of this one.' : run.status === 'running' ? 'Waiting for first tool call…' : 'No tool calls recorded.'}</div>`;
         return;
     }
     el.innerHTML = tcs.map(tc => {

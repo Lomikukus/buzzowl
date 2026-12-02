@@ -39,7 +39,7 @@ except ImportError:
 
 import context
 import llm
-from routers.auth import current_user
+from routers.auth import current_user, require_platform_admin
 from context import (
     BASE_DIR,
     SAMPLE_RATE,
@@ -400,9 +400,12 @@ async def app_status(user: dict = Depends(current_user)):
 
 @router.post("/api/settings")
 async def save_settings(body: dict, user: dict = Depends(current_user)):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
-    hf_token = body.get("hf_token", "").strip()
+    await require_platform_admin(user)
+    hf_token = str(body.get("hf_token") or "").strip()
+    # The value is written into .env: anything but a plain token (a quote, a
+    # newline) would let the caller add or override other variables there.
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{0,200}", hf_token):
+        raise HTTPException(status_code=400, detail="hf_token contains invalid characters")
     env_path = BASE_DIR / ".env"
     lines    = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     pattern  = re.compile(r'^HFTOKEN\s*=', re.IGNORECASE)
@@ -491,8 +494,7 @@ def _masked_llm_block() -> dict:
 
 @router.get("/api/llm/config")
 async def get_llm_config(user: dict = Depends(current_user)):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+    await require_platform_admin(user)
     return _masked_llm_block()
 
 
@@ -501,8 +503,7 @@ async def save_llm_config(body: dict, user: dict = Depends(current_user)):
     """Replace the llm: block. api_key semantics: empty or masked value on a
     provider keeps the existing inline key; a real value overwrites it. Keys
     are never echoed back (responses mask them)."""
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+    await require_platform_admin(user)
 
     providers = body.get("providers")
     roles = body.get("roles")
@@ -579,8 +580,7 @@ _or_pending: dict = {}   # user_id → (code_verifier, expires_monotonic)
 
 @router.post("/api/llm/oauth/openrouter/start")
 async def openrouter_oauth_start(body: dict, user: dict = Depends(current_user)):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+    await require_platform_admin(user)
     import base64
     import hashlib
     import secrets
@@ -599,8 +599,7 @@ async def openrouter_oauth_start(body: dict, user: dict = Depends(current_user))
 
 @router.post("/api/llm/oauth/openrouter/complete")
 async def openrouter_oauth_complete(body: dict, user: dict = Depends(current_user)):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+    await require_platform_admin(user)
     import time as _time
     code = (body.get("code") or "").strip()
     if not code:
@@ -656,8 +655,7 @@ _GRAY_OAUTH_PROVIDERS = ("openai-codex", "github-copilot")
 
 async def _pi_oauth_forward(method: str, path: str, payload: Optional[dict],
                             user: dict) -> dict:
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+    await require_platform_admin(user)
     provider = (payload or {}).get("provider", "")
     if provider in _GRAY_OAUTH_PROVIDERS and not config.get("llm_oauth_gray_flows"):
         raise HTTPException(
@@ -855,6 +853,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                                 "agent_run_id": None,
                                 "promoted_at": None,
                                 "error":       None,
+                                "org_id":      ws_org_id,
                             })
                         last_segments   = segments
                         last_session_id = session_id

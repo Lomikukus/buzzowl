@@ -15,6 +15,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from context import DB_AVAILABLE, config, db_module
+from routers.auth import check_service_token
 
 router = APIRouter()
 
@@ -138,9 +139,7 @@ async def benchmark_osint(
     delay: int = Query(default=30, description="Seconds to wait between variants (Camofox cooldown)"),
     max_wait: int = Query(default=900, description="Max seconds to poll each variant for completion"),
 ):
-    token = config.get("agent_service_token", "")
-    if token and request.headers.get("Authorization", "") != f"Bearer {token}":
-        raise HTTPException(401, "unauthorized")
+    check_service_token(request, config.get("agent_service_token", ""))
     if task_type not in _TASK_TEMPLATES:
         raise HTTPException(400, f"unknown task_type '{task_type}'; valid: {list(_TASK_TEMPLATES)}")
 

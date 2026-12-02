@@ -50,6 +50,66 @@ def test_sanitize_and_merge_keeps_stored_key():
 
 
 # ---------------------------------------------------------------------------
+# No key material at all: never fall back to a constant from the source code.
+# ---------------------------------------------------------------------------
+
+def _no_key(monkeypatch):
+    monkeypatch.delenv("BUZZOWL_SECRET_KEY", raising=False)
+    monkeypatch.setitem(context.config, "agent_service_token", "")
+
+
+def test_encrypt_without_any_key_refuses(monkeypatch):
+    _no_key(monkeypatch)
+    assert plans.secret_key_configured() is False
+    with pytest.raises(plans.SecretKeyMissingError):
+        plans.encrypt_secret("sk-live-1234567890")
+    with pytest.raises(plans.SecretKeyMissingError):
+        plans.sanitize_org_llm({"providers": {"or": {"kind": "openai-compat", "base_url": "https://x", "api_key": "sk-1"}}})
+    # nothing to encrypt → nothing to refuse
+    assert plans.encrypt_secret("") == ""
+    assert plans.sanitize_org_llm({"providers": {"or": {"kind": "openai-compat", "base_url": "https://x", "api_key": ""}}})["providers"]["or"]["api_key"] == ""
+
+
+def test_decrypt_without_any_key_is_a_typed_error(monkeypatch):
+    tok = plans.encrypt_secret("sk-live-1234567890")
+    _no_key(monkeypatch)
+    with pytest.raises(plans.SecretDecryptError):
+        plans.decrypt_secret(tok)
+    assert plans.try_decrypt_secret(tok) is None
+    assert plans.key_readable(tok) is False
+    assert plans.decrypt_secret("plain") == "plain"      # unencrypted values still pass through
+
+
+def test_legacy_constant_key_no_longer_opens_anything(monkeypatch):
+    """A value encrypted under the old built-in constant must not decrypt on any install."""
+    import base64, hashlib, os
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    nonce = os.urandom(12)
+    legacy_key = hashlib.sha256(b"buzzowl-insecure-dev-key").digest()
+    tok = "enc:v1:" + base64.urlsafe_b64encode(nonce + AESGCM(legacy_key).encrypt(nonce, b"sk-old", None)).decode().rstrip("=")
+    _no_key(monkeypatch)
+    assert plans.try_decrypt_secret(tok) is None
+    monkeypatch.setitem(context.config, "agent_service_token", "unit-test-secret")
+    assert plans.try_decrypt_secret(tok) is None
+
+
+def test_set_org_llm_reports_missing_key(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    import routers.org_settings as org_settings
+    _no_key(monkeypatch)
+    monkeypatch.setattr(org_settings.db_module, "get_org_settings", AsyncMock(return_value={}))
+    update = AsyncMock()
+    monkeypatch.setattr(org_settings.db_module, "update_org_settings", update)
+    body = {"providers": {"or": {"kind": "openai-compat", "base_url": "https://x", "api_key": "sk-1"}}}
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(org_settings.set_org_llm(body, user={"org_id": 1, "role": "admin"}))
+    assert exc.value.status_code == 503 and "BUZZOWL_SECRET_KEY" in exc.value.detail
+    update.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
 # Key rotation: a ciphertext that no longer opens must never escape as an
 # exception — the org behaves as if it had stored no key at all.
 # ---------------------------------------------------------------------------
@@ -199,3 +259,96 @@ def test_resolve_premium_budget_soft_block():
         llm.resolve("chat", None, 8)
     _seed_overlay(8, {"plan": "premium", "providers": {}, "roles": {}, "budget": 10.0, "month_cost": 2.0, "enforce": True})
     assert llm.resolve("chat", None, 8)[0].name == "platform"
+
+
+# ---------------------------------------------------------------------------
+# A tenant's base_url is called by this server: on a shared install it must be
+# a public address (SSRF). A single-org install keeps its local Ollama.
+# ---------------------------------------------------------------------------
+
+def _guard_env(monkeypatch, n_orgs):
+    from unittest.mock import AsyncMock
+    import netguard
+    import routers.org_settings as org_settings
+    table = {"api.openai.com": ["104.18.6.192"], "sneaky.example.com": ["10.0.0.7"]}
+
+    def resolve(host):
+        if host not in table:
+            raise OSError("NXDOMAIN")
+        return table[host]
+
+    monkeypatch.setattr(netguard, "_resolve_host", resolve)
+    monkeypatch.setattr(context, "DB_AVAILABLE", True)
+    monkeypatch.setattr(context.db_module, "list_orgs",
+                        AsyncMock(return_value=[{"id": i + 1} for i in range(n_orgs)]))
+    monkeypatch.setattr(org_settings.db_module, "get_org_settings", AsyncMock(return_value={}))
+    update = AsyncMock()
+    monkeypatch.setattr(org_settings.db_module, "update_org_settings", update)
+    return org_settings, update
+
+
+def _llm_body(base_url):
+    return {"providers": {"own": {"kind": "openai-compat", "base_url": base_url, "api_key": "sk-1"}},
+            "roles": {"default": {"provider": "own", "model": "m"}}}
+
+
+INTERNAL_URLS = ["http://localhost:11434/v1", "http://db:5432", "http://agent-pi:8001",
+                 "http://169.254.169.254/latest", "http://10.0.0.5/v1", "https://sneaky.example.com/v1",
+                 "http://[::1]:8000", "file:///etc/passwd"]
+
+
+@pytest.mark.netguard
+@pytest.mark.parametrize("url", INTERNAL_URLS)
+async def test_shared_install_rejects_internal_base_url(monkeypatch, url):
+    from fastapi import HTTPException
+    org_settings, update = _guard_env(monkeypatch, n_orgs=2)
+    with pytest.raises(HTTPException) as exc:
+        await org_settings.set_org_llm(_llm_body(url), user={"org_id": 2, "role": "admin"})
+    assert exc.value.status_code == 400 and "public" in exc.value.detail
+    update.assert_not_called()
+
+
+@pytest.mark.netguard
+async def test_shared_install_accepts_public_base_url(monkeypatch):
+    org_settings, update = _guard_env(monkeypatch, n_orgs=2)
+    out = await org_settings.set_org_llm(_llm_body("https://api.openai.com/v1"), user={"org_id": 2, "role": "admin"})
+    assert out["ok"] is True
+    update.assert_awaited_once()
+
+
+@pytest.mark.netguard
+async def test_single_org_install_keeps_local_llm(monkeypatch):
+    org_settings, update = _guard_env(monkeypatch, n_orgs=1)
+    out = await org_settings.set_org_llm(_llm_body("http://localhost:11434/v1"), user={"org_id": 1, "role": "admin"})
+    assert out["ok"] is True
+    update.assert_awaited_once()
+
+
+@pytest.mark.netguard
+async def test_open_signup_counts_as_shared(monkeypatch):
+    from fastapi import HTTPException
+    org_settings, update = _guard_env(monkeypatch, n_orgs=1)
+    monkeypatch.setitem(context.config, "hosted", {"signup_enabled": True})
+    with pytest.raises(HTTPException) as exc:
+        await org_settings.set_org_llm(_llm_body("http://localhost:11434/v1"), user={"org_id": 1, "role": "admin"})
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.netguard
+async def test_overlay_drops_stored_internal_provider_on_shared_install(monkeypatch):
+    """A base_url saved before the check existed (or re-pointed via DNS) is not used."""
+    from unittest.mock import AsyncMock
+    _guard_env(monkeypatch, n_orgs=2)
+    stored = {"llm": plans.sanitize_org_llm({
+        "providers": {"bad": {"kind": "openai-compat", "base_url": "http://agent-pi:8001", "api_key": "sk-1"},
+                      "good": {"kind": "openai-compat", "base_url": "https://api.openai.com/v1", "api_key": "sk-2"}},
+        "roles": {"default": {"provider": "good", "model": "m"}}})}
+    monkeypatch.setattr(context.db_module, "get_org_settings", AsyncMock(return_value=stored))
+    monkeypatch.setattr(context.db_module, "llm_usage_month_cost", AsyncMock(return_value=0.0))
+    ov = await llm.ensure_org_overlay(7, force=True)
+    assert set(ov["providers"]) == {"good"}
+
+    # the same settings on a single-org install are left alone
+    monkeypatch.setattr(context.db_module, "list_orgs", AsyncMock(return_value=[{"id": 1}]))
+    ov = await llm.ensure_org_overlay(7, force=True)
+    assert set(ov["providers"]) == {"bad", "good"}

@@ -510,7 +510,7 @@ class TestBrainDispatch:
         # context can't bury them (the "client #2 ignored my instructions" bug).
         from routers.knowledge import _MAIL_TEMPLATE_PROMPT
         rendered = _MAIL_TEMPLATE_PROMPT.format(
-            type_label="follow-up", client_name="ACME", event_block="",
+            type_label="follow-up", client_name="ACME", sender_rule="", event_block="",
             product_block="", instructions_block="ADDITIONAL INSTRUCTIONS: be brief\n",
             mode_block="", context="(client data here)",
         )

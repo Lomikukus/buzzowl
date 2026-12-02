@@ -6,8 +6,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Buzzowl — Recorder</title>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="/static/components/navbar.js?v=20260817c"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
+    <script src="/static/components/safe-markdown.js?v=20261201a"></script>
+    <script src="/static/components/navbar.js?v=20261201c"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -904,7 +906,7 @@
             if (btn) { btn.disabled = true; btn.textContent = 'Promoting…'; }
             if (statusEl) statusEl.style.display = 'none';
             try {
-                const res  = await fetch(`/api/pipeline/staged/${sessionId}/promote`, { method: 'POST' });
+                const res  = await fetch(`/api/pipeline/staged/${sessionId}/promote`, { method: 'POST', headers: authHeaders() });
                 const data = await res.json();
                 if (statusEl) {
                     statusEl.style.display = 'inline-block';
@@ -1012,7 +1014,7 @@
         let lastPipelineSessions = [];
         async function refreshPipeline() {
             try {
-                const res  = await fetch('/api/pipeline/staged');
+                const res  = await fetch('/api/pipeline/staged', { headers: authHeaders() });
                 const data = await res.json();
                 lastPipelineSessions = data.sessions || [];
                 renderPipeline(lastPipelineSessions);

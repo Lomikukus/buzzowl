@@ -81,28 +81,49 @@ See [ROADMAP.md](ROADMAP.md) for what's next.
 
 ## Quickstart (Docker)
 
-**You need:** Docker with Compose v2 · ~8 GB RAM free (the default stack reserves
+**You need:** Docker with Compose v2 (or Podman with compose) · ~8 GB RAM free (the default stack reserves
 about 4 GB across six containers) · ~15 GB disk · an LLM credential (an
 [OpenRouter](https://openrouter.ai) key is the shortest path, see
-[Bring your own LLM](#bring-your-own-llm)). Runs on Apple Silicon and x86_64.
+[Bring your own LLM](#bring-your-own-llm)). Runs on macOS and Linux, and on Windows through Docker Desktop; Apple Silicon / ARM and x86_64.
 
 ```bash
 git clone https://github.com/Lomikukus/buzzowl.git
 cd buzzowl
-
-cp .env.example .env
-openssl rand -hex 32        # -> put it in .env as AGENT_SERVICE_TOKEN=
-openssl rand -hex 32        # -> put it in .env as BUZZOWL_SECRET_KEY=
-# and at least one LLM credential, e.g. OPENROUTER_API_KEY=sk-or-...
-
-docker compose up -d
-# open http://localhost:8000/login
+./install.sh
 ```
 
-The first `docker compose up -d` also builds the hardened browser image the
-agents fetch pages with, from its upstream MIT repo — that adds ~2.5 GB and a few
-minutes to the first start only; every later start reuses the image. On x86_64
-hosts set `CAMOFOX_ARCH=x86_64` and `CAMOFOX_BUILD_ARCH=x86_64` in `.env` first.
+That is the whole install. `install.sh` generates the secrets the containers
+share (you never open `.env`), builds and starts everything with Docker or
+Podman, waits until the app answers, and prints a one-time link to create your
+account. After that the app asks for your AI model key. Run it again any time to
+start it (after a `git pull` it also rebuilds, which is how you update);
+`./install.sh stop` stops it and keeps your data.
+
+**Windows:** install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)
+and [Git](https://git-scm.com), clone the repository, and double-click
+`install.cmd` (or run `powershell -ExecutionPolicy Bypass -File install.ps1`). It
+does the same steps as `install.sh`; `install.cmd stop` stops it. The Windows
+installer is new: it is tested with PowerShell on Linux, not yet on a Windows
+machine — please open an issue if it trips.
+
+On a Linux server you can skip the clone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Lomikukus/buzzowl/main/install.sh | bash
+```
+
+To serve a team over the internet, `./install.sh --domain buzzowl.example.com`
+adds HTTPS with an automatic certificate. [docs/oracle-cloud.md](docs/oracle-cloud.md)
+walks through a free Oracle Cloud server from creating it to the first login.
+
+The first start also builds the hardened browser image the agents fetch pages
+with, from its upstream MIT repo — that adds ~2.5 GB and a few minutes to the
+first start only; every later start reuses the image. `./install.sh --no-browser`
+skips it (agents then read pages over plain HTTP).
+
+Prefer to do it by hand? `cp .env.example .env`, set `AGENT_SERVICE_TOKEN` and
+`BUZZOWL_SECRET_KEY` (`openssl rand -hex 32` each; on x86_64 also
+`CAMOFOX_ARCH=x86_64` and `CAMOFOX_BUILD_ARCH=x86_64`), then `docker compose up -d`.
 
 Two optional shortcuts:
 
@@ -122,13 +143,14 @@ docker compose exec server python scripts/seed_demo.py     # log in as demo / de
 docker compose exec server python scripts/seed_demo.py --drop   # remove it again
 ```
 
-First-run bootstrap (empty database) works one of two ways:
+A fresh install has no account. Creating the first one works one of two ways:
 
-- **Env-based admin** — set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` before
-  the first start; the server creates that admin account on boot.
-- **Registration key** — without admin env vars, the server logs a one-time
-  registration key on first start (`docker compose logs server`). Enter it on the
-  login page to create the first admin account.
+- **Setup link** (the default) — `./install.sh` prints a one-time link,
+  `http://localhost:8000/login#setup=…`, that opens "create your account". If you
+  started the containers yourself, the same link is in `docker compose logs server`,
+  and `./install.sh link` prints it again.
+- **Env-based admin** (for automation) — set `ADMIN_USERNAME` and `ADMIN_PASSWORD`
+  in `.env` before the first start; the server creates that admin account on boot.
 
 After logging in, invite further users from the Settings panel (admins can create
 member/admin accounts and invite keys).

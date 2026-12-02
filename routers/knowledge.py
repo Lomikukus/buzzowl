@@ -32,6 +32,7 @@ from routers.pipeline import (
     _trigger_osint,
     _trigger_research,
 )
+import netguard
 from agents.tools import _http_fetch
 
 logger = logging.getLogger("whisper.knowledge")
@@ -917,6 +918,8 @@ async def list_research_docs(
 # Client brief generation
 # ---------------------------------------------------------------------------
 
+_BRIEF_TIMEOUT_S = 420
+
 _BRIEF_PROMPT = """\
 You are a senior sales intelligence analyst. Using ONLY the data provided below, produce a comprehensive Account Intelligence Brief for the client.
 
@@ -1038,14 +1041,14 @@ def _load_config_brief() -> dict:
     return cfg
 
 
-def _call_brain_sync(prompt: str, org_id: Optional[int] = None) -> str:
+def _call_brain_sync(prompt: str, org_id: Optional[int] = None, timeout: int = 180) -> str:
     """Call the configured research brain (cloud) synchronously, with retry.
 
     The retry/backoff (now inside llm.py) is what makes bulk mail survive
     >10 clients: without it, the first OpenRouter rate-limit (429) on a later
     client failed that email outright.
     """
-    return llm.complete(prompt, role="research", timeout=180, org_id=org_id)
+    return llm.complete(prompt, role="research", timeout=timeout, org_id=org_id)
 
 
 async def _fetch_event_context(event_link: str) -> str:
@@ -1235,6 +1238,12 @@ async def _fetch_event_for_mail(event_link: str, event_name: str) -> str:
         re.IGNORECASE,
     )
 
+    # Steps 2 and 3 make a browser open the user-supplied link from inside the
+    # compose network — public addresses only (netguard).
+    if not await netguard.ais_public_url(event_link):
+        logger.warning("_fetch_event_for_mail: refused non-public event link %r", event_link)
+        return ""
+
     # 2 — browser-service: Playwright/Chrome direct fetch (JS-rendered)
     try:
         async with httpx.AsyncClient(timeout=25.0) as client:
@@ -1243,7 +1252,11 @@ async def _fetch_event_for_mail(event_link: str, event_name: str) -> str:
                 json={"url": event_link, "max_chars": 5000, "wait_ms": 1500},
             )
         if r.status_code == 200:
-            text = (r.json().get("text") or "").strip()
+            data = r.json()
+            final_url = data.get("final_url")
+            if isinstance(final_url, str) and final_url and not await netguard.ais_public_url(final_url):
+                raise ValueError("redirected to a non-public address")
+            text = (data.get("text") or "").strip()
             if len(text) > 200 and text != "(no readable content)" and not _LOGIN_WALL.search(text[:500]):
                 logger.info("_fetch_event_for_mail: browser-service returned %d chars for %r", len(text), event_link)
                 return text[:5000]
@@ -1463,7 +1476,10 @@ async def _auto_generate_brief(org_id: int, client_name: str) -> bool:
         context = await _build_brief_context(org_id, client)
         loop = asyncio.get_event_loop()
         prompt = _BRIEF_PROMPT.format(today=today, context=context)
-        brief_content = await loop.run_in_executor(None, lambda: _call_brain_sync(prompt, org_id=org_id))
+        # the longest single completion in the app (large context in, a few thousand
+        # tokens out): a reasoning model needs more than the default three minutes
+        brief_content = await loop.run_in_executor(
+            None, lambda: _call_brain_sync(prompt, org_id=org_id, timeout=_BRIEF_TIMEOUT_S))
         if not brief_content:
             return False
         doc_id_str = f"brief-{hashlib.sha256(client_name.encode()).hexdigest()[:12]}-{today}"
@@ -1487,6 +1503,29 @@ async def _auto_generate_brief(org_id: int, client_name: str) -> bool:
         return False
 
 
+@router.post("/api/clients/{name}/profile")
+async def fill_client_profile(name: str, user: dict = Depends(current_user)):
+    """Fill in industry, website, headquarters and the named decision-makers from
+    the research already on file about the client — one small model call, no new
+    research. New research does this by itself; this is for clients researched
+    earlier. Fields a user has set and contacts that exist are left alone."""
+    if not DB_AVAILABLE:
+        raise HTTPException(status_code=503, detail="DB unavailable")
+    client = await db_module.get_client(user["org_id"], name)
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+    import matching
+    reports = await db_module.latest_client_docs(user["org_id"], int(client["id"]), matching.REPORT_TYPES)
+    if not reports:
+        raise HTTPException(status_code=409, detail="Nothing is on file about this client yet — run research first.")
+    from routers.agents import _fill_client_profile
+    try:
+        result = await _fill_client_profile(user["org_id"], client, reports)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI call failed: {exc}")
+    return {"ok": True, **result}
+
+
 @router.post("/api/clients/{name}/brief")
 async def generate_client_brief(name: str, user: dict = Depends(current_user)):
     """Generate (or regenerate) the intelligence brief for a client. Runs the cloud model."""
@@ -1505,7 +1544,8 @@ async def generate_client_brief(name: str, user: dict = Depends(current_user)):
     loop = asyncio.get_event_loop()
     try:
         prompt = _BRIEF_PROMPT.format(today=today, context=context)
-        brief_content = await loop.run_in_executor(None, lambda: _call_brain_sync(prompt, org_id=user["org_id"]))
+        brief_content = await loop.run_in_executor(
+            None, lambda: _call_brain_sync(prompt, org_id=user["org_id"], timeout=_BRIEF_TIMEOUT_S))
     except Exception as exc:
         logger.error("Brief generation failed for %s: %s", name, exc)
         raise HTTPException(status_code=502, detail=f"AI call failed: {exc}")
@@ -1787,6 +1827,27 @@ def _clean_mail_output(text: str, event_name: str = "", event_link: str = "") ->
     return text
 
 
+def _mail_sender_rule(seller_name: str) -> str:
+    """How the draft refers to the sender's side — by the seller's real company
+    name when it is known, otherwise without naming a company at all."""
+    seller_name = (seller_name or "").strip()
+    if seller_name:
+        return (f'The sender works for {seller_name}. If writing a self-introduction sentence, name that '
+                f'company (e.g. "Ich bin von {seller_name} und betreue…" or "I work at {seller_name} and…"). '
+                'Never write "[Company]" or any other placeholder for the sender\'s company.')
+    return ('If writing a self-introduction sentence, say "we" / "my team" without naming a company. '
+            'Never write "[Company]" or any other placeholder for the sender\'s company.')
+
+
+def _fill_sender_company(text: str, seller_name: str) -> str:
+    """Safety net: a "[Company]" the model wrote anyway becomes the seller's name
+    (or is dropped with its preposition when no seller company is on file)."""
+    seller_name = (seller_name or "").strip()
+    if seller_name:
+        return re.sub(r"\[(?:Your )?Company(?: Name)?\]", seller_name, text or "", flags=re.IGNORECASE)
+    return re.sub(r"\s+(?:von|bei|at|from|of)\s+\[(?:Your )?Company(?: Name)?\]", "", text or "", flags=re.IGNORECASE)
+
+
 _MAIL_TEMPLATE_PROMPT = """\
 You are a senior B2B sales professional writing a personalised outreach email.
 Write a {type_label} email from a sales rep to a key contact at {client_name}.
@@ -1801,7 +1862,7 @@ RULES:
 - Do NOT write a subject line, Betreff, or any email header (no "Subject:", "Betreff:", "To:", "An:"). The subject is inserted automatically. Start directly with the greeting/salutation.
 - Do NOT add a signature block, sender name, title, or company at the end. The recipient's Outlook auto-signature handles this.
 - Do NOT add a closing phrase or sign-off (e.g. "Mit freundlichen Grüßen", "Beste Grüße", "Freundliche Grüße", "Kind regards", "Best regards"). End directly with the call to action.
-- Do NOT invent or use the sender's personal name anywhere in the email body. If writing a self-introduction sentence, reference only the company (e.g. "Ich bin von [Company] und betreue…" or "I represent [Company] and…"). Never write a specific person's name.
+- Do NOT invent or use the sender's personal name anywhere in the email body. {sender_rule} Never write a specific person's name for the sender.
 - Do NOT include any registration link, sign-up URL, or invite URL in the email body. The link will be appended automatically.
 {event_block}{product_block}{instructions_block}{mode_block}
 OUTPUT:
@@ -2285,9 +2346,17 @@ async def generate_mail_template(
     else:
         mode_block = "Use `[Name]` (NOT `[First Name]`) as the salutation placeholder.\n"
 
+    # Who the mail is from: the seller's company by name, so the draft does not
+    # come back with a "[Company]" placeholder nobody fills in.
+    seller_name = ""
+    try:
+        seller_name = ((await db_module.get_seller_company(org_id)) or {}).get("name") or ""
+    except Exception:
+        seller_name = ""
     prompt = _MAIL_TEMPLATE_PROMPT.format(
         type_label=_MAIL_TYPE_LABELS[template_type],
         client_name=name,
+        sender_rule=_mail_sender_rule(seller_name),
         event_block=event_block,
         product_block=product_block,
         instructions_block=instructions_block,
@@ -2307,6 +2376,7 @@ async def generate_mail_template(
     else:
         email_body = _clean_mail_output(generated.strip(), event_name, event_link)
         sources_reasoning = None
+    email_body = _fill_sender_company(email_body, seller_name)
 
     slug = _slugify(name)
     doc_id_str = f"mail-template-{slug}-{template_type}-{today}"

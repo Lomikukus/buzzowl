@@ -24,7 +24,7 @@ app.get('/health', (_req, res) => {
 });
 
 app.post('/fetch', async (req, res) => {
-  const { url, max_chars = 8000, wait_ms = 1500 } = req.body ?? {};
+  const { url, max_chars = 8000, wait_ms = 1500, html: wantHtml = false } = req.body ?? {};
   if (!url || typeof url !== 'string') {
     return res.status(400).json({ error: 'url (string) required' });
   }
@@ -41,7 +41,7 @@ app.post('/fetch', async (req, res) => {
     // Skip images/fonts to speed up page load
     await page.route('**/*.{png,jpg,jpeg,gif,webp,svg,ico,woff,woff2,ttf,eot}', route => route.abort());
 
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     if (wait_ms > 0) await page.waitForTimeout(wait_ms);
 
     const text = await page.evaluate(() => {
@@ -55,7 +55,11 @@ app.post('/fetch', async (req, res) => {
       .trim()
       .slice(0, max_chars);
 
-    res.json({ text: clean || '(no readable content)', url, chars: clean.length });
+    // final_url lets the caller see where redirects led (it checks it against its SSRF guard).
+    // status + (on request) html serve callers that parse structured pages themselves.
+    const out = { text: clean || '(no readable content)', url, final_url: page.url(), status: response?.status() ?? 0, chars: clean.length };
+    if (wantHtml) out.html = (await page.content()).slice(0, 600_000);
+    res.json(out);
   } catch (err) {
     res.status(500).json({ error: String(err), url });
   } finally {

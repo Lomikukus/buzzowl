@@ -31,6 +31,8 @@ from routers.knowledge import (
     _build_brief_context,
     _clean_mail_output,
     _MAIL_TEMPLATE_PROMPT,
+    _mail_sender_rule,
+    _fill_sender_company,
     _MAIL_TYPE_LABELS,
     _call_brain_sync,
     _slugify,
@@ -103,6 +105,27 @@ async def get_seller_company_endpoint(user: dict = Depends(current_user)):
     return result
 
 
+async def _active_product_research(org_id: int) -> Optional[int]:
+    """Id of this org's product-research run that is still going, if any."""
+    if not db_module or not getattr(db_module, "_pool", None):
+        return None
+    try:
+        async with db_module._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT id FROM agent_runs
+                    WHERE org_id = $1 AND agent_type = 'product_research'
+                      AND trigger_type <> 'external_service'
+                      AND status IN ('pending', 'running')
+                      AND created_at > NOW() - INTERVAL '90 minutes'
+                    ORDER BY id DESC LIMIT 1""",
+                org_id,
+            )
+        return row["id"] if row else None
+    except Exception as exc:
+        logger.debug("active product research check failed: %s", exc)
+        return None
+
+
 @router.post("/api/seller/company")
 async def upsert_seller_company_endpoint(body: dict, user: dict = Depends(current_user)):
     """Upsert the seller company and trigger Hermes product research."""
@@ -123,6 +146,16 @@ async def upsert_seller_company_endpoint(body: dict, user: dict = Depends(curren
         website_url=website_url,
         industry=industry,
     )
+
+    # A product run takes ten minutes or more and shows nothing until it ends,
+    # so people press the button again — and each press used to start another
+    # full run. While one is active, a new request joins it instead.
+    active_run_id = await _active_product_research(user["org_id"])
+    if active_run_id:
+        await db_module.update_seller_company_status(user["org_id"], "researching")
+        return {"ok": True, "research_status": "researching", "company_id": company_id,
+                "already_running": True, "run_id": active_run_id}
+
     await db_module.update_seller_company_status(user["org_id"], "researching")
 
     product_hints = (body.get("product_hints") or "").strip()
@@ -186,7 +219,37 @@ async def get_research_status(user: dict = Depends(current_user)):
         "product_count": len(products),
         "verification_session_id": verification_session_id,
         "status_updated_at": updated_at.isoformat() if updated_at else None,
+        # the run behind a "researching" status: how far it is, so the page can
+        # show progress instead of a spinner that says nothing for ten minutes
+        "progress": await _product_research_progress(user["org_id"]),
     }
+
+
+async def _product_research_progress(org_id: int) -> Optional[dict]:
+    """The org's product research run that is still going: state, steps so far, minutes."""
+    if not db_module or not getattr(db_module, "_pool", None):
+        return None
+    try:
+        async with db_module._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT agent_type, status,
+                          COALESCE(jsonb_array_length(tool_calls), 0) AS steps,
+                          EXTRACT(EPOCH FROM (NOW() - created_at)) / 60 AS minutes
+                     FROM agent_runs
+                    WHERE org_id = $1 AND agent_type IN ('product_research', 'product_deep_research')
+                      AND trigger_type <> 'external_service'
+                      AND status IN ('pending', 'running')
+                      AND created_at > NOW() - INTERVAL '90 minutes'
+                    ORDER BY id DESC LIMIT 1""",
+                org_id,
+            )
+        if not row:
+            return None
+        return {"active": True, "waiting": row["status"] == "pending",
+                "steps": int(row["steps"] or 0), "minutes": int(row["minutes"] or 0)}
+    except Exception as exc:
+        logger.debug("product research progress check failed: %s", exc)
+        return None
 
 
 # PHASE20: suspect — no frontend references found; verify before removing
@@ -881,10 +944,12 @@ async def bulk_mail_for_product(
                         return {"client_name": client_name, "email": None, "doc_id": None, "error": "client not found"}
 
                     context = await _build_presentation_prompt_context(org_id, client, product)
+                    seller_name = ((await db_module.get_seller_company(org_id)) or {}).get("name") or ""
 
                     prompt = _MAIL_TEMPLATE_PROMPT.format(
                         type_label=_MAIL_TYPE_LABELS[template_type],
                         client_name=client_name,
+                        sender_rule=_mail_sender_rule(seller_name),
                         event_block=event_block,
                         product_block=product_block,
                         instructions_block=instructions_block,
@@ -896,10 +961,10 @@ async def bulk_mail_for_product(
 
                     if '---SOURCES---' in generated:
                         _parts = generated.split('---SOURCES---', 1)
-                        email_body = _clean_mail_output(_parts[0].strip(), event_name, event_link)
+                        email_body = _fill_sender_company(_clean_mail_output(_parts[0].strip(), event_name, event_link), seller_name)
                         sources_reasoning = _parts[1].strip() or None
                     else:
-                        email_body = _clean_mail_output(generated.strip(), event_name, event_link)
+                        email_body = _fill_sender_company(_clean_mail_output(generated.strip(), event_name, event_link), seller_name)
                         sources_reasoning = None
 
                     slug = _slugify(client_name)
@@ -1054,9 +1119,11 @@ async def multi_product_mail(body: dict, user: dict = Depends(current_user)):
                         return {"client_name": client_name, "email": None, "doc_id": None, "error": "client not found"}
 
                     context = await _build_brief_context(org_id, client)
+                    seller_name = ((await db_module.get_seller_company(org_id)) or {}).get("name") or ""
                     prompt  = _MAIL_TEMPLATE_PROMPT.format(
                         type_label=_MAIL_TYPE_LABELS[template_type],
                         client_name=client_name,
+                        sender_rule=_mail_sender_rule(seller_name),
                         event_block=event_block,
                         product_block=product_block,
                         instructions_block=instructions_block,
@@ -1067,10 +1134,10 @@ async def multi_product_mail(body: dict, user: dict = Depends(current_user)):
 
                     if '---SOURCES---' in generated:
                         _parts = generated.split('---SOURCES---', 1)
-                        email_body = _clean_mail_output(_parts[0].strip(), event_name, event_link)
+                        email_body = _fill_sender_company(_clean_mail_output(_parts[0].strip(), event_name, event_link), seller_name)
                         sources_reasoning = _parts[1].strip() or None
                     else:
-                        email_body = _clean_mail_output(generated.strip(), event_name, event_link)
+                        email_body = _fill_sender_company(_clean_mail_output(generated.strip(), event_name, event_link), seller_name)
                         sources_reasoning = None
 
                     slug       = _slugify(client_name)
