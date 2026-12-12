@@ -437,6 +437,21 @@ async function deleteClient(name) {
   loadClients();
 }
 
+async function refreshCancelResearchBtn() {
+  const btn = document.getElementById('cancelResearchBtn');
+  if (!btn) return;
+  let running = 0;
+  try {
+    const r = await fetch(`${API}/api/agents/runs`, { headers: authHeaders() });
+    if (r.ok) {
+      const d = await r.json();
+      running = (d.runs || []).filter(x => ['running', 'pending', 'queued'].includes(x.status)).length;
+    }
+  } catch (_) { /* keep it hidden */ }
+  btn.style.display = running ? '' : 'none';
+  btn.textContent = running ? `✗ Cancel research (${running})` : '✗ Cancel research';
+}
+
 async function cancelAllResearch() {
   if (!confirm('Cancel all running research tasks?')) return;
   const r = await fetch(`${API}/api/agents/runs/cancel-all-running`, {
@@ -445,6 +460,7 @@ async function cancelAllResearch() {
   const d = await r.json();
   if (!r.ok) { showToast('Cancel failed'); return; }
   showToast(`Cancelled ${d.cancelled} running agent run${d.cancelled !== 1 ? 's' : ''}`);
+  refreshCancelResearchBtn();
 }
 
 async function handleCsvImport(evt) {
@@ -680,6 +696,11 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('newClientBtn')?.addEventListener('click', () => newClient());
   document.getElementById('importCsvBtn')?.addEventListener('click', () => { document.getElementById('csvHelpOverlay').style.display = 'flex'; });
   document.getElementById('cancelResearchBtn')?.addEventListener('click', () => cancelAllResearch());
+  // "Cancel Research" only makes sense while something runs; it used to sit in
+  // the bar permanently, next to "New Client", as a red herring.
+  document.getElementById('cancelResearchBtn').style.display = 'none';
+  refreshCancelResearchBtn();
+  setInterval(refreshCancelResearchBtn, 30000);
   document.getElementById('csvFileInput')?.addEventListener('change', handleCsvImport);
 
   const stored = localStorage.getItem('wk_token');

@@ -130,7 +130,7 @@ function card(it) {
     <div class="head">
       ${editing ? `<input data-f="subject" value="${esc(it.subject)}" style="flex:1;min-width:200px">` : `<span class="subject">${esc(it.subject || it.title)}</span>`}
       <span class="state">${LABEL[it.state] || it.state}</span>
-      <span class="meta">→ ${esc(it.to_contact || '')} ${editing ? `<input data-f="to_email" value="${esc(it.to_email)}" style="width:14rem;display:inline-block">` : `&lt;${esc(it.to_email || 'no email')}&gt;`} · <a href="/client/${encodeURIComponent(it.client || '')}" style="color:var(--c-accent, #4ec9b0)">${esc(it.client)}</a> · ${it.source === 'agent' ? '🤖 agent draft' : 'human'}${it.sent_at ? ' · sent ' + ts(it.sent_at) : ''}</span>
+      <span class="meta">→ ${esc(it.to_contact || '')} ${editing ? `<input data-f="to_email" value="${esc(it.to_email)}" style="width:14rem;display:inline-block">` : (it.to_email ? `&lt;${esc(it.to_email)}&gt;` : `<span style="color:var(--c-warn, #d7ba7d)" title="This draft cannot be sent until it has a recipient address">no recipient address — Edit to add one</span>`)}${it.client ? ` · <a href="/client/${encodeURIComponent(it.client)}" style="color:var(--c-accent, #4ec9b0)">${esc(it.client)}</a>` : ''} · ${it.source === 'agent' ? '🤖 agent draft' : 'written by you or a teammate'}${it.sent_at ? ' · sent ' + ts(it.sent_at) : ''}</span>
     </div>
     <div class="body">${editing ? `<textarea data-f="body">${esc(it.content)}</textarea>` : esc(it.content)}</div>
     ${it.last_error ? `<div class="hist"><span class="err">held: ${esc(it.last_error)}</span></div>` : ''}
