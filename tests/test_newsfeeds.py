@@ -267,6 +267,10 @@ class TestParse:
         assert a.summary == "Eleven clinics move to one portal."
         assert b.summary == "Providers pass on energy costs."
 
+    def test_atom_relative_links_without_a_fetch_url_use_the_feeds_own_link(self):
+        feed = nf.parse_feed(fx("atom.xml"), base_url="file:atom.xml")
+        assert feed.items[0].link == "https://tech.example.org/news/meridian-portal-123.html"
+
     def test_rdf_rss1(self):
         feed = nf.parse_feed(fx("rdf.xml"))
         assert feed.kind == "rdf" and len(feed.items) == 2
@@ -667,6 +671,9 @@ class TestApi:
         assert items and items == sorted(items, key=lambda i: i["published_at"], reverse=True)
         hub = next(i for i in items if "planning hub" in i["title"])
         assert hub["clients"] == [{"id": 11, "name": "Northwind Logistics"}]
+        etruck = next(i for i in items if "E-Lkw" in i["title"])
+        assert etruck["title"] == "Spediteur testet E-Lkw auf der A7"     # " - Logistik Heute" dropped
+        assert etruck["source"] == "Logistik Heute"
         assert hub["url"].startswith("https://") and hub["read"] is False
 
     def test_filters(self, api):

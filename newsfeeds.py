@@ -382,6 +382,13 @@ def parse_feed(data: bytes, *, base_url: str = "", max_items: int = MAX_ITEMS_PE
         items = [_rss_item(e, base_url) for e in _children(root, "item")[:max_items * 2]]
     elif kind == "feed":
         feed_title = _text(_child(root, "title"))
+        xml_base = root.get("{http://www.w3.org/XML/1998/namespace}base") or ""
+        if not _http_url(base_url):
+            # no fetch URL to resolve against (local file): use xml:base or the
+            # feed's own absolute alternate link for relative entry links
+            base_url = _http_url(xml_base) or _atom_link(root, "")
+        elif xml_base:
+            base_url = _http_url(xml_base, base_url) or base_url
         feed_link = _atom_link(root, base_url)
         items = [_atom_entry(e, base_url) for e in _children(root, "entry")[:max_items * 2]]
         kind = "atom"

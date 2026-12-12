@@ -73,9 +73,13 @@ def _iso_param(value: Optional[str], name: str) -> Optional[str]:
 def _shape_item(row: dict) -> dict:
     meta = row.get("metadata") or {}
     url = newsfeeds._http_url(meta.get("url"))
+    title = row.get("title") or ""
+    source = meta.get("source") or ""
+    if source and title.endswith(f" - {source}") and len(title) > len(source) + 12:
+        title = title[: -len(source) - 3]          # aggregator headline: "Headline - Publisher"
     return {
         "doc_id": row["doc_id"],
-        "title": row.get("title") or "",
+        "title": title,
         "url": url,
         "source": meta.get("source") or "",
         "feed_label": meta.get("feed_label") or "",

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fictional demo feed: every company and story here is invented. -->
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Tech &amp; Business Wire (Demo)</title>
+  <link rel="alternate" type="text/html" href="https://techwire.example/"/>
+  <id>urn:demo:techwire</id>
+  <updated>2026-12-11T11:40:00Z</updated>
+  <entry>
+    <title>Meridian Health picks a single patient portal for all clinics</title>
+    <link rel="alternate" href="https://techwire.example/2026/12/meridian-patient-portal"/>
+    <id>urn:demo:techwire:meridian-portal</id>
+    <published>2026-12-11T11:35:00Z</published>
+    <summary>The private clinic group wants one login for appointments, records and billing by summer.</summary>
+  </entry>
+  <entry>
+    <title>Freight forwarders turn to AI route planning as diesel costs bite</title>
+    <link rel="alternate" href="https://techwire.example/2026/12/ai-route-planning"/>
+    <id>urn:demo:techwire:ai-routing</id>
+    <published>2026-12-11T10:15:00Z</published>
+    <summary>Mid-sized carriers such as Northwind Logistics are piloting planning tools that re-route trucks in real time.</summary>
+  </entry>
+  <entry>
+    <title>Cloud prices rise again for European mid-market customers</title>
+    <link rel="alternate" href="https://techwire.example/2026/12/cloud-prices"/>
+    <id>urn:demo:techwire:cloud-prices</id>
+    <published>2026-12-11T09:05:00Z</published>
+    <summary>Providers pass on higher energy costs from January.</summary>
+  </entry>
+  <entry>
+    <title>Solar installers brace for a slower residential market in 2027</title>
+    <link rel="alternate" href="https://techwire.example/2026/12/solar-slowdown"/>
+    <id>urn:demo:techwire:solar-slowdown</id>
+    <published>2026-12-10T16:20:00Z</published>
+    <summary>Analysts expect fewer rooftop installs; Solaris Energy says its commercial storage pipeline is full.</summary>
+  </entry>
+</feed>
