@@ -2975,20 +2975,46 @@ async def create_agent_run(
     task: str,
     trigger_type: str = "manual",
     triggered_by: Optional[int] = None,
+    *,
+    subject: Optional[str] = None,
+    parent_run_id: Optional[int] = None,
+    merge_run_ids: Optional[list] = None,
 ) -> int:
-    """Insert a pending agent_runs row. Returns run id, or -1 if DB is offline."""
+    """Insert a pending agent_runs row. Returns run id, or -1 if DB is offline.
+
+    parent_run_id defaults to the run currently executing (run_lineage); parent
+    and merge ids are kept only when those runs belong to the same org."""
     if not _pool:
         return -1
+    import run_lineage
+    parent = parent_run_id if parent_run_id is not None else run_lineage.current()
+    merges = sorted({int(m) for m in (merge_run_ids or []) if m and int(m) > 0})
     async with _pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO agent_runs (org_id, agent_type, task, trigger_type, triggered_by, status)
-            VALUES ($1, $2, $3, $4, $5, 'pending')
+            INSERT INTO agent_runs (org_id, agent_type, task, trigger_type, triggered_by, status,
+                                    subject, parent_run_id, merge_run_ids)
+            VALUES ($1, $2, $3, $4, $5, 'pending', $6,
+                    (SELECT p.id FROM agent_runs p WHERE p.id = $7 AND p.org_id = $1),
+                    COALESCE((SELECT array_agg(m.id ORDER BY m.id) FROM agent_runs m
+                               WHERE m.id = ANY($8::bigint[]) AND m.org_id = $1), '{}'))
             RETURNING id
             """,
             org_id, agent_type, task, trigger_type, triggered_by,
+            (subject or None) and str(subject)[:200], parent, merges,
         )
         return row["id"]
+
+
+async def set_agent_run_subject(run_id: int, subject: Optional[str]) -> None:
+    """Record what a run is about, once (the first caller that knows wins)."""
+    if not _pool or not run_id or run_id == -1 or not subject:
+        return
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE agent_runs SET subject = $2 WHERE id = $1 AND subject IS NULL",
+            run_id, str(subject)[:200],
+        )
 
 
 async def update_agent_run(
