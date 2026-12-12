@@ -2037,7 +2037,7 @@ async function sendMpChat() {
                 const col = typeColors[s.type] || typeColors.default;
                 badge.style.cssText = `font-size:0.68rem;padding:0.1rem 0.4rem;border-radius:3px;border:1px solid ${col};color:${col};white-space:nowrap;`;
                 badge.textContent = s.title ? s.title.slice(0, 35) : s.type;
-                if (s.source_url) { badge.style.cursor = 'pointer'; badge.title = s.source_url; badge.onclick = () => window.open(s.source_url, '_blank'); }
+                if (/^https?:\/\//i.test(s.source_url || '')) { badge.style.cursor = 'pointer'; badge.title = s.source_url; badge.onclick = () => window.open(s.source_url, '_blank', 'noopener'); }
                 srcEl.appendChild(badge);
             });
             history.appendChild(srcEl);
