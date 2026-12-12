@@ -21,8 +21,8 @@ import time
 from typing import Optional
 
 import httpx
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -42,6 +42,7 @@ from context import (
     pwd_context,
 )
 from routers import auth, pipeline, knowledge, agents, transcription, chat, notifications, internal, products, match, users, feedback, benchmark, evaluation, today, tasks, org_settings, outreach as outreach_router, deals as deals_router, sharing as sharing_router, federation as federation_router, operator as operator_router
+from routers import screens as screens_router
 from routers.pipeline import (
     ensure_dirs,
     _migrate_legacy_dirs,
@@ -412,6 +413,26 @@ async def settings_page() -> HTMLResponse:
     return _html("settings.html")
 
 
+# Old and guessable names for the screens above. A redirect keeps bookmarks and
+# links working when a screen is renamed or folded into another.
+_PAGE_ALIASES = {
+    "/home": "/", "/dashboard": "/", "/index.html": "/record", "/recorder": "/record",
+    "/deals": "/pipeline", "/contacts": "/clients", "/client": "/clients",
+    "/product": "/products", "/chat": "/knowledge", "/runs": "/agents",
+}
+
+
+def _alias_route(target: str):
+    async def _redirect(request: Request) -> RedirectResponse:
+        query = request.url.query
+        return RedirectResponse(target + (f"?{query}" if query else ""), status_code=307)
+    return _redirect
+
+
+for _alias, _target in _PAGE_ALIASES.items():
+    app.add_api_route(_alias, _alias_route(_target), methods=["GET"], include_in_schema=False)
+
+
 # ---------------------------------------------------------------------------
 # Config endpoints
 # ---------------------------------------------------------------------------
@@ -528,6 +549,7 @@ async def health_check():
 
 app.include_router(auth.router)
 app.include_router(org_settings.router)
+app.include_router(screens_router.router)
 app.include_router(outreach_router.router)
 app.include_router(deals_router.router)
 app.include_router(sharing_router.router)
