@@ -729,6 +729,14 @@ async def put_client_sources(name: str, body: dict, user: dict = Depends(current
         url = (s.get("url") or "").strip()
         if not url.startswith(("http://", "https://")):
             raise HTTPException(status_code=400, detail=f"Invalid URL: {url[:80]}")
+        # Same rule as /api/clients/{id}/monitoring: never store an internal
+        # address (the fetch re-checks, this keeps the list honest).
+        try:
+            await netguard.acheck_public_url(url)
+        except netguard.BlockedURLError as exc:
+            raise HTTPException(status_code=400, detail=f"URL refused: {url[:80]} — {exc}")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"URL could not be checked: {url[:80]} — {exc}")
         prev = old_by_url.get(url.rstrip("/").lower(), {})
         cleaned.append({
             "url": url,
