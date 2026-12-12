@@ -898,14 +898,15 @@ async def update_org_settings(org_id: int, patch: dict) -> dict:
 
 
 async def count_autonomous_runs_today(org_id: int) -> int:
-    """Autonomous actions started today (UTC) — the daily budget counter.
-    Skip/observe decisions (agent_type autonomy_review) are not counted."""
+    """Unattended runs started today (UTC) — the daily budget counter: autonomous
+    actions plus runs a per-client watch job started (trigger_type 'watch',
+    monitoring.py). Skip/observe decisions (agent_type autonomy_review) are not counted."""
     if not _pool:
         return 0
     async with _pool.acquire() as conn:
         n = await conn.fetchval(
             "SELECT COUNT(*) FROM agent_runs WHERE org_id = $1 "
-            "AND trigger_type = 'autonomous' AND agent_type <> 'autonomy_review' "
+            "AND trigger_type IN ('autonomous', 'watch') AND agent_type <> 'autonomy_review' "
             "AND created_at >= date_trunc('day', now() AT TIME ZONE 'utc')",
             org_id,
         )
@@ -1914,10 +1915,40 @@ async def get_client_by_id(org_id: int, client_id: int) -> Optional[dict]:
         return None
     async with _pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT id, name, metadata FROM clients WHERE org_id = $1 AND id = $2",
+            "SELECT id, name, metadata, created_by FROM clients WHERE org_id = $1 AND id = $2",
             org_id, client_id,
         )
         return dict(row) if row else None
+
+
+async def get_client_by_watch_heartbeat(org_id: int, hb_id: int) -> Optional[dict]:
+    """The client whose per-client watch job (heartbeats row) is `hb_id`
+    (clients.metadata.watch_hb_id — see monitoring.py)."""
+    if not _pool:
+        return None
+    async with _pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT id, org_id, name, metadata, created_by FROM clients
+               WHERE org_id = $1 AND metadata->>'watch_hb_id' = $2
+               LIMIT 1""",
+            org_id, str(hb_id),
+        )
+        return dict(row) if row else None
+
+
+async def list_watch_level_clients(org_id: int) -> list[dict]:
+    """Clients whose watch level is not the default (paused / high / intense)."""
+    if not _pool:
+        return []
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, org_id, name, metadata, created_by FROM clients
+               WHERE org_id = $1
+                 AND metadata->>'watch_level' IN ('paused', 'high', 'intense')
+               ORDER BY lower(name)""",
+            org_id,
+        )
+        return [dict(r) for r in rows]
 
 
 async def count_client_document_links(org_id: int) -> dict[int, int]:
