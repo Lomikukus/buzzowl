@@ -146,6 +146,12 @@ async def download_document(doc_id: str, user: dict = Depends(current_user)):
 
 @router.patch("/api/documents/{doc_id}")
 async def patch_document(doc_id: str, body: dict, user: dict = Depends(current_user)):
+    # Outreach items change only through /api/outreach: its state machine keeps
+    # approval to the sender or an admin, and the send worker mails whatever
+    # says state=approved — a metadata merge here would skip both.
+    existing = await db_module.get_document(user["org_id"], doc_id)
+    if existing and existing.get("type") == "outreach":
+        raise HTTPException(status_code=409, detail="Outreach items are edited and approved in the Outreach queue")
     updated = await db_module.update_document(user["org_id"], doc_id, body)
     if not updated:
         raise HTTPException(status_code=404, detail="Document not found")
