@@ -667,6 +667,10 @@ function H() {
 function esc(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+// A string argument inside an inline handler (onclick="f(${jsArg(x)})"): a JS
+// literal, then HTML-escaped. esc() alone is not enough there — the browser
+// decodes &#39; back to a quote before the handler runs.
+function jsArg(s) { return esc(JSON.stringify(String(s ?? ''))); }
 
 function fmtDate(iso) {
   if (!iso) return '—';
@@ -909,7 +913,7 @@ async function loadFedPartners() {
   const ps = d.partners || [];
   if (!ps.length) { box.innerHTML = '<div style="color:var(--c-muted2,#666)">No partners yet.</div>'; return; }
   box.innerHTML = ps.map(p => {
-    const devs = (p.devices || []).map(x => `<div style="font-family:ui-monospace,Menlo,monospace;font-size:0.72rem;margin-top:0.2rem">${x.device_id} · <span style="letter-spacing:0.05em">${_llmEsc(x.fingerprint)}</span>${x.verified ? ' <span style="color:var(--c-accent,#4ec9b0)">✓ pinned</span>' : ''} ${(!x.verified && p.status !== 'left') ? `<button class="btn" style="font-size:0.66rem;padding:0.05rem 0.4rem;margin-left:0.4rem" onclick="fedVerify(${p.id},'${_llmEsc(x.device_id)}')">Verify this device</button>` : ''}</div>`).join('');
+    const devs = (p.devices || []).map(x => `<div style="font-family:ui-monospace,Menlo,monospace;font-size:0.72rem;margin-top:0.2rem">${_llmEsc(x.device_id)} · <span style="letter-spacing:0.05em">${_llmEsc(x.fingerprint)}</span>${x.verified ? ' <span style="color:var(--c-accent,#4ec9b0)">✓ pinned</span>' : ''} ${(!x.verified && p.status !== 'left') ? `<button class="btn" style="font-size:0.66rem;padding:0.05rem 0.4rem;margin-left:0.4rem" onclick="fedVerify(${Number(p.id)},${jsArg(x.device_id)})">Verify this device</button>` : ''}</div>`).join('');
     const actions = [];
     if (p.direction === 'incoming' && p.status === 'pending' && !p.room_id_joined) actions.push(`<button class="btn" style="font-size:0.7rem;padding:0.1rem 0.5rem" onclick="fedAccept(${p.id})">Accept invitation</button>`);
     if (p.status !== 'left') actions.push(`<button class="btn" style="font-size:0.7rem;padding:0.1rem 0.5rem;color:var(--c-danger,#e06c75)" onclick="fedDisconnect(${p.id})">Disconnect</button>`);
@@ -1504,7 +1508,7 @@ function renderUsers(users) {
       <td>
         <div class="btn-row">
           <button class="btn" ${isSelf ? 'disabled title="Cannot modify your own account"' : `onclick="changeRole(${u.id}, '${otherRole}')"`}>${esc(otherLabel)}</button>
-          <button class="btn danger" ${isSelf ? 'disabled title="Cannot delete your own account"' : `onclick="removeUser(${u.id}, '${esc(u.display_name)}')"` }>Remove</button>
+          <button class="btn danger" ${isSelf ? 'disabled title="Cannot delete your own account"' : `onclick="removeUser(${u.id}, ${jsArg(u.display_name)})"` }>Remove</button>
         </div>
       </td>
     </tr>`;

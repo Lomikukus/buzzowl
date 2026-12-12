@@ -294,7 +294,7 @@ async function loadNews() {
       const title = s.title || '';
       return `<div class="news-row">
         <div class="news-top">
-          <span class="news-badge b-${t}">${NEWS_BADGE[t] || 'News'}</span>
+          <span class="news-badge b-${esc(t)}">${NEWS_BADGE[t] || 'News'}</span>
           ${m.subject ? `<span class="news-client">${esc(m.subject)}</span>` : ''}
         </div>
         <div class="news-headline">${url

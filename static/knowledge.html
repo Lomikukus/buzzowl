@@ -820,7 +820,7 @@
                 list.innerHTML = summary.map(s => {
                     const cls = `ab-${s.agent_type}`;
                     return `<div class="activity-row">
-                        <span class="agent-badge ${cls}">${escHtml(s.agent_type)}</span>
+                        <span class="agent-badge ${escHtml(cls)}">${escHtml(s.agent_type)}</span>
                         <span class="activity-stat"><span>${s.done}</span>/${s.total} done${s.failed ? `, ${s.failed} failed` : ''}</span>
                     </div>`;
                 }).join('');
@@ -860,7 +860,7 @@
                 const evidence = escHtml(s.content || '');
                 return `<div class="signal-card">
                     <div class="signal-card-top">
-                        <span class="signal-badge sb-${stype}">${escHtml(label)}</span>
+                        <span class="signal-badge sb-${escHtml(stype)}">${escHtml(label)}</span>
                         ${client ? `<span class="signal-client">${client}</span>` : ''}
                     </div>
                     <div class="signal-headline">${headline}</div>

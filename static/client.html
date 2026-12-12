@@ -520,6 +520,10 @@ document.getElementById('loginBtn').addEventListener('click', async () => {
 function esc(s) {
     return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+// A string argument inside an inline handler (onclick="f(${jsArg(x)})"): a JS
+// literal, then HTML-escaped. esc() alone is not enough there — the browser
+// decodes &#39; back to a quote before the handler runs.
+function jsArg(s) { return esc(JSON.stringify(String(s ?? ''))); }
 function safeMeta(v) {
     if (!v) return {};
     if (typeof v === 'string') { try { return JSON.parse(v); } catch { return {}; } }
@@ -605,7 +609,7 @@ function renderProfile(client, meta) {
 
     rows.push(`<div class="profile-row" style="flex-direction:column;align-items:flex-start;gap:0.15rem">
         <span style="display:flex;align-items:center;gap:0.3rem">Notes
-            <button class="edit-btn" onclick="startEdit('notes','${esc(meta.notes||'')}','textarea')" title="Edit">✎</button>
+            <button class="edit-btn" onclick="startEdit('notes',${jsArg(meta.notes||'')},'textarea')" title="Edit">✎</button>
         </span>
         <span id="val-notes" style="color:var(--c-text3, #bbb);font-size:0.76rem;white-space:pre-wrap">${esc(meta.notes||'—')}</span>
         <div id="edit-notes" style="display:none;width:100%"></div>
@@ -813,7 +817,7 @@ async function runResearchNow(btn) {
 function editableRow(field, label, val, inputType) {
     return `<div class="profile-row" id="prow-${field}">
         ${label} <span id="val-${field}">${esc(val||'—')}</span>
-        <button class="edit-btn" onclick="startEdit('${field}','${esc(val)}','${inputType}')" title="Edit">✎</button>
+        <button class="edit-btn" onclick="startEdit('${field}',${jsArg(val)},'${inputType}')" title="Edit">✎</button>
         <div id="edit-${field}" style="display:none;width:100%;margin-top:0.1rem"></div>
     </div>`;
 }
@@ -930,12 +934,12 @@ async function loadContacts() {
         const m = safeMeta(c.metadata);
         const initials = c.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
         const hasLinkedIn = !!(m.linkedin_url);
-        const enrichBtn = hasLinkedIn ? '' : `<button class="enrich-icon" title="Find LinkedIn" onclick="enrichOne(event,'${esc(c.name)}',this)">&#x1F50D;</button>`;
+        const enrichBtn = hasLinkedIn ? '' : `<button class="enrich-icon" title="Find LinkedIn" onclick="enrichOne(event,${jsArg(c.name)},this)">&#x1F50D;</button>`;
         const liUrl = m.linkedin_url
           || `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(c.name + ' ' + clientName)}`;
-        const liBtn = `<button class="enrich-icon" title="${hasLinkedIn ? 'Open LinkedIn profile' : 'Search on LinkedIn'}" onclick="event.preventDefault();event.stopPropagation();window.open('${esc(liUrl)}','_blank','noopener')">&#x1F517;</button>`;
+        const liBtn = `<button class="enrich-icon" title="${hasLinkedIn ? 'Open LinkedIn profile' : 'Search on LinkedIn'}" onclick="event.preventDefault();event.stopPropagation();window.open(${jsArg(/^https?:\/\//i.test(liUrl) ? liUrl : 'about:blank')},'_blank','noopener')">&#x1F517;</button>`;
         return `<a href="/contact/${encodeURIComponent(c.name)}" class="contact-row" style="text-decoration:none">
-            <div class="contact-avatar">${initials}</div>
+            <div class="contact-avatar">${esc(initials)}</div>
             <div style="flex:1;min-width:0"><div class="contact-name">${esc(c.name)}</div><div class="contact-role">${esc(m.role||'')}</div></div>
             ${liBtn}${enrichBtn}
         </a>`;
@@ -1180,11 +1184,11 @@ async function loadFindings() {
                 ${srcUrl  ? `<a class="source-chip" href="${esc(srcUrl)}" target="_blank" rel="noopener" title="${esc(srcUrl)}">${esc(srcUrl.replace(/^https?:\/\//,'').split('/')[0])}</a>` : ''}
             </div>
             ${preview ? `<div class="finding-preview">${esc(preview)}${rest?'…':''}</div>` : ''}
-            ${rest ? `<button class="expand-btn" id="ebtn-${fid}" onclick="toggleFinding('${fid}')">Show more</button>
+            ${rest ? `<button class="expand-btn" id="ebtn-${fid}" onclick="toggleFinding(${jsArg(f.doc_id||f.id)})">Show more</button>
                       <div class="finding-full" id="ff-${fid}">${esc(f.content||'')}</div>` : ''}
             <div style="margin-top:0.45rem;display:flex;gap:0.12rem;align-items:center;" title="Rate the quality of this finding (thesis evaluation)">
                 <span style="font-size:0.62rem;color:var(--c-faint, #555);margin-right:0.3rem;text-transform:uppercase;letter-spacing:0.05em;">Quality</span>
-                ${[1,2,3,4,5].map(n => `<span onclick="event.stopPropagation();rateFinding('${fid}',${n},this)"
+                ${[1,2,3,4,5].map(n => `<span onclick="event.stopPropagation();rateFinding(${jsArg(f.doc_id||f.id)},${n},this)"
                     style="cursor:pointer;font-size:0.95rem;line-height:1;color:${n <= ((meta.feedback||{}).rating||0) ? '#f5c518' : '#3a3a3a'};">★</span>`).join('')}
             </div>
         </div>`;
@@ -1508,8 +1512,8 @@ function renderDocuments() {
                 ${['generated','sent','replied','meeting'].map(s => `<option value="${s}" ${s===oStatus?'selected':''}>${s}</option>`).join('')}
             </select>` : '';
         return `<div>
-            <div class="doc-row" id="drow-${did}" onclick="toggleDoc('${did}','${slug}')">
-                <span class="doc-type-badge ${docTypeClass(d.type)}">${d.type}</span>
+            <div class="doc-row" id="drow-${did}" onclick="toggleDoc(${jsArg(d.id||d.doc_id)},${jsArg(d.doc_id||d.id)})">
+                <span class="doc-type-badge ${esc(docTypeClass(d.type))}">${esc(d.type)}</span>
                 <div class="doc-row-info">
                     <div class="doc-row-title" title="${esc(d.title)}">${esc(d.title)}</div>
                     <div class="doc-row-sub">
@@ -1704,8 +1708,8 @@ function latestDocCard(doc, label, sectionRe) {
                 <span class="lr-date">${fmtDate(doc.created_at)}</span>
             </div>
             <div class="lr-preview md-body">${renderMarkdown(lead.slice(0, 2500))}</div>
-            ${hasMore ? `<button class="lr-expand-btn" onclick="toggleLR('${uid}')">Show full report</button>` : ''}
-            ${hasMore ? `<div class="lr-full md-body" id="${uid}" style="white-space:normal">${renderMarkdown(doc.content)}</div>` : ''}
+            ${hasMore ? `<button class="lr-expand-btn" onclick="toggleLR(${jsArg(uid)})">Show full report</button>` : ''}
+            ${hasMore ? `<div class="lr-full md-body" id="${esc(uid)}" style="white-space:normal">${renderMarkdown(doc.content)}</div>` : ''}
         </div>`;
 }
 

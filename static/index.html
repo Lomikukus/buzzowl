@@ -462,6 +462,11 @@
             ],
         });
 
+        // Server data (names, titles, agent output) is text, never markup.
+        function escHtml(s) {
+            return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
         // ─── Auth ────────────────────────────────────────────────────────────────
         const TOKEN_KEY  = 'wk_token';
         const getToken   = () => localStorage.getItem(TOKEN_KEY);
@@ -656,9 +661,9 @@
                 const data = await res.json();
                 usersList.innerHTML = (data.users || []).map(u =>
                     `<div style="padding:0.2rem 0; border-bottom:1px solid var(--c-bg, #1e1e1e); display:flex; gap:0.5rem; align-items:center;">
-                        <span style="color:var(--c-text, #d4d4d4);">${u.display_name}</span>
-                        <span style="color:var(--c-faint, #555); font-size:0.72rem;">@${u.username}</span>
-                        <span style="font-size:0.67rem; padding:0.05rem 0.3rem; border-radius:3px; background:${u.role==='admin'?'#1e3a6e':'#2a2a2a'}; color:${u.role==='admin'?'#7ec8e3':'#666'};">${u.role}</span>
+                        <span style="color:var(--c-text, #d4d4d4);">${escHtml(u.display_name)}</span>
+                        <span style="color:var(--c-faint, #555); font-size:0.72rem;">@${escHtml(u.username)}</span>
+                        <span style="font-size:0.67rem; padding:0.05rem 0.3rem; border-radius:3px; background:${u.role==='admin'?'#1e3a6e':'#2a2a2a'}; color:${u.role==='admin'?'#7ec8e3':'#666'};">${escHtml(u.role)}</span>
                     </div>`
                 ).join('') || '<span style="color:var(--c-faint2, #444);">No users found</span>';
             } catch { usersList.innerHTML = '<span style="color:var(--c-faint2, #444);">Failed to load</span>'; }
@@ -774,8 +779,8 @@
                                         : 'ai-status-active';
                         const statusLabel = r.status === 'done' ? '✓' : r.status === 'failed' ? '✗' : '…';
                         return `<div class="activity-item">
-                            <span class="ai-type activity-badge ${cls}">${r.agent_type}</span>
-                            <span class="ai-task" title="${r.task || ''}">${task}</span>
+                            <span class="ai-type activity-badge ${cls}">${escHtml(r.agent_type)}</span>
+                            <span class="ai-task" title="${escHtml(r.task || '')}">${escHtml(task)}</span>
                             <span class="${statusCls}">${statusLabel}</span>
                             <span class="ai-time">${timeAgo(r.created_at)}</span>
                         </div>`;
@@ -829,12 +834,12 @@
                     const typeClass = r.type === 'session' ? 'rt-session'
                                     : r.type === 'client' ? 'rt-client' : 'rt-contact';
                     const score = Math.round(r.combined_score * 100);
-                    const date  = r.date_str ? `<span class="result-date">${r.date_str}</span>` : '';
+                    const date  = r.date_str ? `<span class="result-date">${escHtml(r.date_str)}</span>` : '';
                     return `<div class="result-item">
                         <span class="result-score">${score}%</span>
-                        <span class="result-type ${typeClass}">${r.type}</span>
-                        <span class="result-title">${r.display_title}</span>${date}
-                        <div class="result-snippet">${r.snippet || ''}</div>
+                        <span class="result-type ${typeClass}">${escHtml(r.type)}</span>
+                        <span class="result-title">${escHtml(r.display_title)}</span>${date}
+                        <div class="result-snippet">${escHtml(r.snippet || '')}</div>
                     </div>`;
                 }).join('');
             } catch (err) {
@@ -955,13 +960,13 @@
             for (const co of (entities.companies || [])) {
                 const name = typeof co === 'string' ? co : co.name;
                 const conf = typeof co === 'object' ? (co.confidence || 'medium') : 'medium';
-                parts.push(`<span class="ec-badge ${confCls[conf]||'ec-med'}" title="confidence: ${conf}">${name}</span>`);
+                parts.push(`<span class="ec-badge ${confCls[conf]||'ec-med'}" title="confidence: ${escHtml(conf)}">${escHtml(name)}</span>`);
             }
             for (const p of (entities.people || [])) {
                 const name = typeof p === 'string' ? p : p.name;
                 const conf = typeof p === 'object' ? (p.confidence || 'medium') : 'medium';
                 const role = typeof p === 'object' && p.role && p.role !== 'Unknown' ? ` · ${p.role}` : '';
-                parts.push(`<span class="ec-badge ec-person ${confCls[conf]||'ec-med'}" title="${conf}${role}">${name}${role}</span>`);
+                parts.push(`<span class="ec-badge ec-person ${confCls[conf]||'ec-med'}" title="${escHtml(conf + role)}">${escHtml(name + role)}</span>`);
             }
             if (!parts.length) return '';
             const hasLow = (entities.companies || []).some(c => (typeof c === 'object' ? c.confidence : 'high') === 'low')
@@ -987,8 +992,8 @@
                 const entityRow = (s.status === 'agent_done' || s.status === 'promoted')
                     ? renderEntityBadges(s.entities) : '';
                 return `<div class="pl-card" id="plcard-${s.session_id}">
-                    <span class="pl-badge ${sl.cls}">${sl.text}</span>
-                    <span class="pl-title">${title}</span>
+                    <span class="pl-badge ${sl.cls}">${escHtml(sl.text)}</span>
+                    <span class="pl-title">${escHtml(title)}</span>
                     <span class="pl-date">${date}</span>
                     <span class="pl-status" id="plstatus-${s.session_id}"></span>
                     ${promoteBtn}
