@@ -6,11 +6,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Home — Buzzowl</title>
-<script src="/static/components/navbar.js?v=20261212u"></script>
+<script src="/static/components/navbar.js?v=20261212m1"></script>
 <script src="/static/vendor/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
 <script src="/static/vendor/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
 <script src="/static/components/safe-markdown.js?v=20261201a"></script>
-<script src="/static/components/kbchat.js?v=20261201a"></script>
+<script src="/static/components/kbchat.js?v=20261212a"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); font-size: 14px; line-height: 1.6; }
@@ -351,7 +351,8 @@ async function loadHomeRest(){
   (mine.length?mine:clients).slice(0,300).forEach(c=>{ const o=document.createElement('option'); o.value=c.name; o.textContent=c.name; pick.appendChild(o); if(tpick){ const o2=o.cloneNode(true); tpick.appendChild(o2); } });
 
   // Full knowledge-base chat (history + streaming + scope), same as /knowledge.
-  if (window.initKbChat) initKbChat({ mount: 'homeChat', scopeClients: clients, me: _me, height: '100%' });
+  // persist: the current conversation is shared with the floating chat dock.
+  if (window.initKbChat) initKbChat({ mount: 'homeChat', scopeClients: clients, me: _me, height: '100%', persist: true });
 
   loadDrafts(mineNames);
 }

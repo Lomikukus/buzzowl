@@ -35,6 +35,13 @@
     setup.src = '/static/components/setup.js?v=20261201a';
     document.head.appendChild(setup);
   }
+  // Floating knowledge-base chat (bottom-right) on every signed-in page.
+  if (!document.getElementById('wk-chatdock-script')) {
+    const dock = document.createElement('script');
+    dock.id = 'wk-chatdock-script';
+    dock.src = '/static/components/chat-dock.js?v=20261212a';
+    document.head.appendChild(dock);
+  }
 
   if (!document.getElementById('wk-navbar-style')) {
     const s = document.createElement('style');
