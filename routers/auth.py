@@ -337,19 +337,20 @@ async def me(user: dict = Depends(current_user)):
                 **(await _org_flags(user["org_id"]))},
         # screens hidden for this person (workspace list + their own); navbar.js
         # drops them from the menu and shows a note on a direct visit
-        "screens": {"hidden": await _hidden_screens(user)},
+        "screens": await _hidden_screens(user),
     }
 
 
-async def _hidden_screens(user: dict) -> list:
-    """Effective hidden screens; the defaults when settings cannot be read."""
+async def _hidden_screens(user: dict) -> dict:
+    """{"hidden": effective list, "mine": the person's own}; defaults when settings cannot be read."""
     import screens
     try:
         org_settings = await db_module.get_org_settings(user["org_id"])
         user_settings = await db_module.get_user_settings(user["org_id"], user["id"])
     except Exception:
         org_settings, user_settings = {}, {}
-    return screens.effective_hidden(org_settings, user_settings)
+    return {"hidden": screens.effective_hidden(org_settings, user_settings),
+            "mine": screens.user_hidden(user_settings)}
 
 
 @router.patch("/me/email")

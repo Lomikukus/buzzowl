@@ -136,4 +136,4 @@ async def test_me_reports_effective_hidden_screens(store, monkeypatch):
     await router.set_my_screens({"hidden": ["news"]}, user=MEMBER_A)
     user = {**MEMBER_A, "username": "m", "display_name": "M", "org_name": "A", "org_slug": "a"}
     out = await auth.me(user=user)
-    assert out["screens"] == {"hidden": ["news", "ranking"]}
+    assert out["screens"] == {"hidden": ["news", "ranking"], "mine": ["news"]}

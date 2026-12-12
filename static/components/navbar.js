@@ -48,6 +48,8 @@
            the pressure instead; max-width still caps very long names. */
         flex-shrink: 0;
       }
+      #main-nav { position: relative; }
+      #main-nav a.nav-brand:hover { color: var(--c-accent, #4ec9b0); }
       #main-nav a.nav-link {
         color: var(--c-muted, #888);
         text-decoration: none;
@@ -64,43 +66,42 @@
         border-bottom-color: var(--c-accent, #4ec9b0);
       }
       #main-nav .nav-spacer { flex: 1; }
-      /* Links live in their own box so the overflow menu has something to
-         measure, and so the tools cluster on the right is never pushed out.
-         It must not shrink: a shrinkable box would slide silently under the
-         action buttons and hide the overflow from scrollWidth, leaving the
-         row looking broken instead of reflowing. */
-      #main-nav .nav-links {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        flex-shrink: 0;
-      }
-      #main-nav .nav-tools {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        flex-shrink: 0;
-      }
-      #main-nav .nav-more-wrap { position: relative; flex-shrink: 0; }
-      #main-nav .nav-more-btn {
+      /* Screens turned off in Settings › Screens, and admin links before
+         /api/auth/me has confirmed the role. */
+      #main-nav .nav-screen-off { display: none !important; }
+      #main-nav .nav-drawer { display: contents; }
+      #main-nav .nav-links { display: flex; align-items: center; gap: 1rem; flex-shrink: 0; }
+      #main-nav .nav-tools { display: flex; align-items: center; gap: 0.8rem; flex-shrink: 0; }
+      #main-nav .nav-actions { display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0; }
+      #main-nav .nav-more-wrap, #main-nav .nav-user-wrap { position: relative; flex-shrink: 0; }
+      #main-nav .nav-more-btn, #main-nav .nav-user-btn, #main-nav .nav-burger {
         background: none;
-        border: none;
+        border: 1px solid transparent;
         color: var(--c-muted, #888);
-        font-size: 1rem;
-        line-height: 1;
+        font-size: 0.82rem;
+        line-height: 1.2;
         cursor: pointer;
         font-family: inherit;
-        padding: 0.1rem 0.3rem;
+        padding: 0.18rem 0.45rem;
         border-radius: 4px;
+        white-space: nowrap;
       }
-      #main-nav .nav-more-btn:hover { color: var(--c-text2, #ccc); background: var(--c-surface, #252526); }
-      #main-nav .nav-more-btn.nav-more-active { color: var(--c-text, #d4d4d4); font-weight: 600; }
-      #main-nav .nav-more-menu {
+      #main-nav .nav-more-btn:hover, #main-nav .nav-user-btn:hover, #main-nav .nav-burger:hover,
+      #main-nav .nav-more-btn[aria-expanded="true"], #main-nav .nav-user-btn[aria-expanded="true"] {
+        color: var(--c-text2, #ccc); background: var(--c-surface, #252526);
+      }
+      #main-nav .nav-more-btn.nav-more-active, #main-nav .nav-user-btn.nav-more-active {
+        color: var(--c-text, #d4d4d4); font-weight: 600;
+        box-shadow: inset 0 -2px 0 var(--c-accent, #4ec9b0); border-radius: 4px 4px 0 0;
+      }
+      #main-nav .nav-user-btn { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+      #main-nav .nav-burger { display: none; font-size: 1.05rem; padding: 0.1rem 0.5rem; }
+      #main-nav .nav-more-menu, #main-nav .nav-user-menu {
         display: none;
         position: absolute;
         top: calc(100% + 6px);
-        right: 0;
-        min-width: 168px;
+        left: 0;
+        min-width: 200px;
         flex-direction: column;
         background: var(--c-surface, #252526);
         border: 1px solid var(--c-line2, #333);
@@ -109,19 +110,115 @@
         box-shadow: 0 6px 20px rgba(0,0,0,0.45);
         z-index: 400;
       }
-      #main-nav .nav-more-menu.nav-more-open { display: flex; }
-      #main-nav .nav-more-menu a.nav-link {
+      #main-nav .nav-user-menu { left: auto; right: 0; min-width: 190px; }
+      #main-nav .nav-menu-open { display: flex; }
+      #main-nav .nav-group-title {
+        font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em;
+        color: var(--c-faint, #666); padding: 0.45rem 0.6rem 0.15rem;
+      }
+      #main-nav .nav-group { display: flex; flex-direction: column; }
+      #main-nav .nav-group + .nav-group { border-top: 1px solid var(--c-line2, #333); margin-top: 0.25rem; padding-top: 0.15rem; }
+      #main-nav .nav-more-menu a.nav-link,
+      #main-nav .nav-user-menu .nav-menu-item {
         display: block;
         padding: 0.36rem 0.6rem;
         border-bottom: none;
         border-radius: 4px;
+        text-align: left;
+        background: none;
+        border: none;
+        color: var(--c-muted, #999);
+        font: inherit;
+        font-size: 0.82rem;
+        cursor: pointer;
+        text-decoration: none;
+        white-space: nowrap;
       }
-      #main-nav .nav-more-menu a.nav-link:hover { background: var(--c-surface2, #2d2d2d); }
-      #main-nav .nav-more-menu a.nav-link.nav-active {
+      #main-nav .nav-more-menu a.nav-link:hover,
+      #main-nav .nav-user-menu .nav-menu-item:hover { background: var(--c-surface2, #2d2d2d); color: var(--c-text, #d4d4d4); }
+      #main-nav .nav-more-menu a.nav-link.nav-active,
+      #main-nav .nav-user-menu .nav-menu-item.nav-active {
         border-bottom: none;
         color: var(--c-accent, #4ec9b0);
         background: var(--c-surface2, #2d2d2d);
       }
+      #main-nav .nav-user-menu .nav-menu-sep { border-top: 1px solid var(--c-line2, #333); margin: 0.25rem 0; }
+      #main-nav .nav-user-menu .nav-menu-who { padding: 0.35rem 0.6rem; font-size: 0.72rem; color: var(--c-faint, #666); }
+      #wk-nav-backdrop { display: none; }
+
+      /* Compact: below 900px, or whenever the bar does not fit, the links move
+         into a drawer behind a menu button and page actions get their own row. */
+      #main-nav.nav-compact { flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+      #main-nav.nav-compact .nav-burger { display: inline-block; order: -1; }
+      #main-nav.nav-compact .nav-subtitle { max-width: 42vw; flex-shrink: 1; min-width: 0; }
+      #main-nav.nav-compact .nav-drawer {
+        display: none;
+        position: fixed; top: 0; left: 0; bottom: 0;
+        width: min(300px, 86vw);
+        flex-direction: column; gap: 0;
+        overflow-y: auto;
+        background: var(--c-bg3, #181818);
+        border-right: 1px solid var(--c-line2, #333);
+        box-shadow: 6px 0 24px rgba(0,0,0,0.5);
+        padding: 0.8rem 0.5rem 1.2rem;
+        z-index: 450;
+      }
+      #main-nav.nav-compact .nav-drawer.nav-drawer-open { display: flex; }
+      #main-nav.nav-compact .nav-drawer-head {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 0 0.6rem 0.6rem; font-weight: 700; color: var(--c-text, #d4d4d4);
+      }
+      #main-nav.nav-compact .nav-links { flex-direction: column; align-items: stretch; gap: 0; }
+      #main-nav.nav-compact .nav-links a.nav-link,
+      #main-nav.nav-compact .nav-more-menu a.nav-link {
+        display: block; padding: 0.55rem 0.7rem; font-size: 0.9rem;
+        border-bottom: none; border-left: 2px solid transparent; border-radius: 0 4px 4px 0;
+      }
+      #main-nav.nav-compact .nav-links a.nav-link.nav-active,
+      #main-nav.nav-compact .nav-more-menu a.nav-link.nav-active {
+        border-left-color: var(--c-accent, #4ec9b0); background: var(--c-surface, #252526); color: var(--c-text, #d4d4d4);
+      }
+      #main-nav.nav-compact .nav-more-btn { display: none; }
+      #main-nav.nav-compact .nav-more-menu {
+        display: flex; position: static; box-shadow: none; border: none; background: none; padding: 0; min-width: 0;
+      }
+      #main-nav.nav-compact .nav-group { border-top: 1px solid var(--c-line2, #333); margin-top: 0.4rem; padding-top: 0.2rem; }
+      #main-nav.nav-compact .nav-spacer { flex: 1 1 0; min-width: 0; }
+      #main-nav .nav-user-initials { display: none; }
+      #main-nav.nav-compact { padding: 0.45rem 0.8rem; }
+      #main-nav.nav-compact .nav-user-name { display: none; }
+      #main-nav.nav-compact .nav-user-btn { padding: 0.1rem; }
+      #main-nav.nav-compact .nav-user-initials {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 1.8rem; height: 1.8rem; border-radius: 50%;
+        background: var(--c-surface2, #2d2d2d); color: var(--c-text2, #ccc);
+        font-size: 0.72rem; font-weight: 600;
+      }
+      #main-nav.nav-compact .nav-actions {
+        order: 10; flex-basis: 100%; overflow-x: auto; padding-bottom: 0.1rem;
+      }
+      #main-nav.nav-compact .nav-actions:empty { display: none; }
+      #main-nav.nav-compact .nav-tools { display: contents; }
+      #main-nav.nav-compact .nav-user-wrap { order: 5; }
+      #wk-nav-backdrop.nav-backdrop-open {
+        display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 440;
+      }
+
+      /* A screen turned off in Settings › Screens, visited directly. */
+      #wk-screen-off {
+        max-width: 520px; margin: 12vh auto 0; padding: 1.6rem 1.8rem;
+        background: var(--c-surface, #252526); border: 1px solid var(--c-line2, #333); border-radius: 8px;
+        font-family: var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+        color: var(--c-text2, #ccc); font-size: 0.88rem; line-height: 1.55;
+      }
+      #wk-screen-off h2 { margin: 0 0 0.5rem; font-size: 1.05rem; color: var(--c-text, #d4d4d4); }
+      #wk-screen-off p { margin: 0 0 1rem; color: var(--c-muted, #999); }
+      #wk-screen-off .wk-off-row { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+      #wk-screen-off a {
+        display: inline-block; padding: 0.38rem 0.85rem; border-radius: 4px; text-decoration: none; font-size: 0.82rem;
+        border: 1px solid var(--c-line3, #3a3a3a); color: var(--c-text2, #ccc);
+      }
+      #wk-screen-off a.wk-off-primary { border-color: var(--c-accent, #4ec9b0); color: var(--c-accent, #4ec9b0); background: var(--c-accenttint, #1a3a2e); }
       #main-nav .nav-action-btn {
         background: var(--c-surface, #252526);
         border: 1px solid var(--c-line3, #3a3a3a);
@@ -149,28 +246,8 @@
         padding: 0.1rem 0.35rem;
       }
       #main-nav .nav-action-btn.nav-btn-ghost:hover { color: var(--c-text3, #aaa); }
-      #main-nav .nav-user {
-        font-size: 0.75rem;
-        color: var(--c-faint, #555);
-        white-space: nowrap;
-      }
-      #main-nav .nav-logout {
-        background: none;
-        border: none;
-        color: var(--c-faint2, #444);
-        font-size: 0.75rem;
-        cursor: pointer;
-        font-family: inherit;
-        padding: 0;
-        white-space: nowrap;
-      }
-      #main-nav .nav-logout:hover { color: var(--c-text2, #ccc); }
-      #wk-fb-btn { background:none;border:none;color:var(--c-faint2, #444);font-size:0.88rem;cursor:pointer;padding:0.1rem 0.4rem;font-family:inherit;transition:color 0.15s;line-height:1;white-space:nowrap; }
-      #wk-fb-btn:hover { color:var(--c-orange, #ce9178); }
-      #wk-theme-btn { background:var(--c-surface, #252526);border:1px solid var(--c-line, #3a3a3a);color:var(--c-text2, #ccc);border-radius:4px;padding:0.22rem 0.6rem;font-size:0.72rem;cursor:pointer;font-family:inherit;transition:all 0.15s;white-space:nowrap;line-height:1.1; }
-      #wk-theme-btn:hover { border-color:var(--c-accent, #4ec9b0);color:var(--c-accent, #4ec9b0); }
       #wk-fb-overlay { position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:500; }
-      #wk-fb-box { background:var(--c-surface, #252526);border:1px solid var(--c-line2, #333);border-radius:8px;padding:1.5rem;width:380px;display:flex;flex-direction:column;gap:0.75rem; }
+      #wk-fb-box { background:var(--c-surface, #252526);border:1px solid var(--c-line2, #333);border-radius:8px;padding:1.5rem;width:min(380px, 92vw);box-sizing:border-box;display:flex;flex-direction:column;gap:0.75rem; }
       #wk-fb-box h3 { font-size:0.92rem;font-weight:600;color:var(--c-text, #d4d4d4);margin:0; }
       #wk-fb-box input,#wk-fb-box textarea { background:var(--c-bg, #1e1e1e);border:1px solid var(--c-line2, #333);color:var(--c-text, #d4d4d4);border-radius:4px;padding:0.45rem 0.65rem;font-size:0.84rem;width:100%;box-sizing:border-box;font-family:inherit; }
       #wk-fb-box textarea { resize:vertical;min-height:100px; }
@@ -179,8 +256,6 @@
       #wk-fb-box .wk-fb-hint a { color:var(--c-accent, #4ec9b0); }
       .wk-fb-btn-gh { padding:0.3rem 0.8rem;border-radius:4px;font-size:0.8rem;cursor:pointer;font-family:inherit;border:1px solid var(--c-line2, #333);background:transparent;color:var(--c-text2, #ccc);margin-right:auto; }
       .wk-fb-btn-gh:hover { border-color:var(--c-accent, #4ec9b0);color:var(--c-accent, #4ec9b0); }
-      #wk-gh-link { color:var(--c-faint2, #444);font-size:0.75rem;text-decoration:none;white-space:nowrap;padding:0.1rem 0.3rem;transition:color 0.15s; }
-      #wk-gh-link:hover { color:var(--c-text2, #ccc); }
       #wk-thanks-bar { display:flex;gap:0.6rem;align-items:center;justify-content:center;flex-shrink:0;padding:0.25rem 2.2rem 0.25rem 1rem;position:relative;font-size:0.76rem;background:var(--c-accenttint, #1a3a2e);border-bottom:1px solid var(--c-linefaint, #222);color:var(--c-text2, #ccc);font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); }
       #wk-thanks-bar a { color:var(--c-accent, #4ec9b0);text-decoration:none;font-weight:600; }
       #wk-thanks-bar a:hover { text-decoration:underline; }
@@ -243,35 +318,161 @@
   }
   window.buzzowlGithubIssueUrl = githubIssueUrl;
 
+  // The screens. Keys, groups and labels mirror SCREENS in screens.py — keep the
+  // two in step. `primary` links sit in the bar; the rest are grouped behind
+  // "More". Settings lives in the user menu and can never be hidden.
   const LINKS = [
-    { href: '/',          label: 'Home',      key: 'home' },
-    { href: '/today',     label: 'Today',     key: 'today' },
-    { href: '/ranking',   label: 'Ranking',   key: 'ranking' },
-    { href: '/record',    label: 'Record',    key: 'record' },
-    { href: '/knowledge', label: 'Knowledge', key: 'knowledge' },
-    { href: '/clients',   label: 'Clients',   key: 'clients' },
-    { href: '/products',  label: 'Products',  key: 'products' },
-    { href: '/match',     label: 'Match',     key: 'match' },
-    { href: '/opportunities', label: 'Opportunities', key: 'opportunities' },
-    { href: '/outreach',  label: 'Outreach',  key: 'outreach' },
-    { href: '/pipeline',  label: 'Pipeline',  key: 'pipeline' },
-    { href: '/news',      label: 'News',      key: 'news' },
-    { href: '/research',  label: 'Research',  key: 'research', adminOnly: true },
-    { href: '/agents',    label: 'Agents',    key: 'agents',   adminOnly: true },
-    { href: '/insights',  label: 'Insights',  key: 'insights', adminOnly: true },
+    { href: '/',          label: 'Home',      key: 'home',      group: 'primary' },
+    { href: '/today',     label: 'Today',     key: 'today',     group: 'primary' },
+    { href: '/clients',   label: 'Clients',   key: 'clients',   group: 'primary', locked: true },
+    { href: '/knowledge', label: 'Knowledge', key: 'knowledge', group: 'primary' },
+    { href: '/pipeline',  label: 'Pipeline',  key: 'pipeline',  group: 'primary' },
+    { href: '/agents',    label: 'Agents',    key: 'agents',    group: 'primary', adminOnly: true },
+    { href: '/record',    label: 'Record',    key: 'record',    group: 'work' },
+    { href: '/outreach',  label: 'Outreach',  key: 'outreach',  group: 'work' },
+    { href: '/news',      label: 'News',      key: 'news',      group: 'work' },
+    { href: '/ranking',   label: 'Ranking',   key: 'ranking',   group: 'work' },
+    { href: '/products',  label: 'Products',  key: 'products',  group: 'sell' },
+    { href: '/match',     label: 'Match',     key: 'match',     group: 'sell' },
+    { href: '/opportunities', label: 'Opportunities', key: 'opportunities', group: 'sell' },
+    { href: '/research',  label: 'Research',  key: 'research',  group: 'insight', adminOnly: true },
+    { href: '/insights',  label: 'Insights',  key: 'insights',  group: 'insight', adminOnly: true },
   ];
+  const GROUPS = [
+    ['work', 'Daily work'],
+    ['sell', 'Products & matching'],
+    ['insight', 'Research & admin'],
+  ];
+  window.buzzowlScreens = LINKS;
+
+  // ── Hidden screens (Settings › Screens) ──────────────────────────────
+  // /api/auth/me returns the screens hidden for this person. The last answer is
+  // kept in localStorage so the next page hides them before first paint; the
+  // fresh answer then corrects it.
+  const HIDDEN_KEY = 'wk_hidden_screens';
+  const ROLE_KEY = 'wk_role';
+  function readCache(key, fallback) {
+    try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); } catch (_) { return fallback; }
+  }
+  function writeCache(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+  }
+  let _screens = readCache(HIDDEN_KEY, null);   // {hidden:[], mine:[]} or null (never loaded)
+  let _isAdmin = readCache(ROLE_KEY, null) === 'admin';
+
+  // Which screen the current URL is, or null for pages that are not screens of
+  // their own (client, contact, product detail, settings, login).
+  function screenForPath(pathname) {
+    let p = (pathname || '/').replace(/\/+$/, '') || '/';
+    if (p === '/') return 'home';
+    let seg = p.split('/')[1];
+    if (seg === 'static') {
+      seg = (p.split('/')[2] || '').replace(/\.html$/, '');
+      if (seg === 'index') seg = 'record';
+    }
+    if (p.split('/').length > 2 && seg !== 'static') return null;   // /products/12, /client/x
+    return LINKS.some(l => l.key === seg) ? seg : null;
+  }
+
+  function hiddenSet() {
+    const s = new Set((_screens && _screens.hidden) || []);
+    LINKS.forEach(l => { if (l.locked) s.delete(l.key); });
+    return s;
+  }
+
+  function applyScreenVisibility() {
+    const nav = document.getElementById('main-nav');
+    if (!nav) return;
+    const hidden = hiddenSet();
+    nav.querySelectorAll('a.nav-link[data-screen]').forEach(a => {
+      const l = LINKS.find(x => x.key === a.dataset.screen);
+      const off = hidden.has(a.dataset.screen) || (l && l.adminOnly && !_isAdmin);
+      a.classList.toggle('nav-screen-off', !!off);
+    });
+    nav.querySelectorAll('.nav-group').forEach(g => {
+      const any = g.querySelector('a.nav-link:not(.nav-screen-off)');
+      g.classList.toggle('nav-screen-off', !any);
+    });
+    const wrap = document.getElementById('navMoreWrap');
+    if (wrap) wrap.classList.toggle('nav-screen-off', !nav.querySelector('#navMoreMenu a.nav-link:not(.nav-screen-off)'));
+    guardCurrentScreen();
+  }
+
+  // A hidden screen visited directly: keep the bar, swap the page for a note.
+  let _guarded = [];
+  function unguard() {
+    _guarded.forEach(el => { el.style.display = el.dataset.wkScreenOffDisplay || ''; delete el.dataset.wkScreenOffDisplay; });
+    _guarded = [];
+    const note = document.getElementById('wk-screen-off');
+    if (note) note.remove();
+  }
+  function guardCurrentScreen() {
+    const key = screenForPath(location.pathname);
+    const hidden = hiddenSet();
+    if (!key || !hidden.has(key)) { unguard(); return; }
+    const visible = LINKS.filter(l => !hidden.has(l.key) && (!l.adminOnly || _isAdmin));
+    // The address bar's home: go to the first screen that is still on.
+    if (key === 'home' && visible.length) { location.replace(visible[0].href); return; }
+    if (document.getElementById('wk-screen-off')) return;
+    const nav = document.getElementById('main-nav');
+    if (!nav || !nav.parentNode) return;
+    // Hide everything beside the nav, at every level up to <body>.
+    for (let el = nav; el && el !== document.body && el.parentNode; el = el.parentNode) {
+      Array.prototype.forEach.call(el.parentNode.children, sib => {
+        if (sib === el || /^(SCRIPT|STYLE|LINK)$/.test(sib.tagName)) return;
+        if (sib.id === 'wk-thanks-bar' || sib.id === 'wk-fb-overlay' || sib.id === 'wk-nav-backdrop') return;
+        if (sib.dataset.wkScreenOffDisplay !== undefined) return;
+        sib.dataset.wkScreenOffDisplay = sib.style.display || '';
+        sib.style.display = 'none';
+        _guarded.push(sib);
+      });
+    }
+    const link = LINKS.find(l => l.key === key);
+    const mine = new Set((_screens && _screens.mine) || []);
+    const byMe = mine.has(key);
+    const note = document.createElement('div');
+    note.id = 'wk-screen-off';
+    note.setAttribute('role', 'status');
+    const h = document.createElement('h2');
+    h.textContent = 'This screen is turned off';
+    const p = document.createElement('p');
+    p.textContent = byMe
+      ? `You hid ${link.label} for yourself. Turn it back on in Settings › Screens.`
+      : (_isAdmin
+          ? `${link.label} is turned off for this workspace. You can turn it back on in Settings › Screens.`
+          : `${link.label} is turned off for this workspace. An admin can turn it back on in Settings › Screens.`);
+    const row = document.createElement('div');
+    row.className = 'wk-off-row';
+    const a1 = document.createElement('a');
+    a1.href = '/settings#screens'; a1.className = 'wk-off-primary';
+    a1.textContent = 'Open Settings › Screens';
+    row.appendChild(a1);
+    const next = visible.find(l => l.key !== key);
+    if (next) {
+      const a2 = document.createElement('a');
+      a2.href = next.href; a2.textContent = `Go to ${next.label}`;
+      row.appendChild(a2);
+    }
+    note.append(h, p, row);
+    nav.parentNode.insertBefore(note, nav.nextSibling);
+  }
+
+  function linkHtml(l, active) {
+    const cls = active === l.key ? ' nav-active' : '';
+    const cur = active === l.key ? ' aria-current="page"' : '';
+    return `<a href="${l.href}" class="nav-link${cls}" data-screen="${l.key}"${cur}>${l.label}</a>`;
+  }
 
   window.initNavbar = function ({ active = '', actions = [], subtitle = false } = {}) {
     const nav = document.getElementById('main-nav');
     if (!nav) return;
 
-    // Admin-only links (Agents, Research) start hidden and are revealed in
-    // loadNavbarUser() once /api/auth/me confirms the user is an admin.
-    const linksHtml = LINKS.map(l => {
-      const cls = active === l.key ? ' nav-active' : '';
-      const adminAttrs = l.adminOnly ? ' data-admin-only="1" style="display:none"' : '';
-      return `<a href="${l.href}" class="nav-link${cls}"${adminAttrs}>${l.label}</a>`;
+    const primaryHtml = LINKS.filter(l => l.group === 'primary').map(l => linkHtml(l, active)).join('');
+    const groupsHtml = GROUPS.map(([g, title]) => {
+      const items = LINKS.filter(l => l.group === g);
+      return `<div class="nav-group"><div class="nav-group-title">${title}</div>${items.map(l => linkHtml(l, active)).join('')}</div>`;
     }).join('');
+    const moreActive = LINKS.some(l => l.group !== 'primary' && l.key === active);
 
     const subtitleHtml = subtitle
       ? `<span class="nav-subtitle" id="navSubtitle"></span>`
@@ -283,26 +484,44 @@
     }).join('');
 
     nav.innerHTML = `
-      <span class="nav-brand">Buzzowl</span>
+      <a class="nav-brand" href="/" title="Home">Buzzowl</a>
       ${subtitleHtml}
-      <div class="nav-links" id="navLinks">${linksHtml}</div>
-      <div class="nav-more-wrap" id="navMoreWrap" style="display:none">
-        <button class="nav-more-btn" id="navMoreBtn" title="More pages"
-                aria-haspopup="true" aria-expanded="false">⋯</button>
-        <div class="nav-more-menu" id="navMoreMenu"></div>
+      <button class="nav-burger" id="navBurger" aria-label="Menu" aria-expanded="false" aria-controls="navDrawer">☰</button>
+      <div class="nav-drawer" id="navDrawer">
+        <div class="nav-links" id="navLinks">${primaryHtml}</div>
+        <div class="nav-more-wrap" id="navMoreWrap">
+          <button class="nav-more-btn${moreActive ? ' nav-more-active' : ''}" id="navMoreBtn" title="More screens"
+                  aria-haspopup="true" aria-expanded="false" aria-controls="navMoreMenu">More ▾</button>
+          <div class="nav-more-menu" id="navMoreMenu">${groupsHtml}</div>
+        </div>
       </div>
       <div class="nav-spacer"></div>
       <div class="nav-tools" id="navTools">
-        ${actionsHtml}
-        <a id="wk-gh-link" href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer" title="Buzzowl on GitHub: source code, issues, discussions">GitHub</a>
-        <button id="wk-fb-btn" title="Send feedback">✉</button>
-        <button id="wk-theme-btn" title="Switch between the classic and new look" style="display:none"></button>
-        <span class="nav-user" id="navUserDisplay"></span>
-        <button class="nav-logout" id="navLogoutBtn" style="display:none">logout</button>
+        <div class="nav-actions" id="navActions">${actionsHtml}</div>
+        <div class="nav-user-wrap" id="navUserWrap" style="display:none">
+          <button class="nav-user-btn${active === 'settings' ? ' nav-more-active' : ''}" id="navUserDisplay"
+                  aria-haspopup="true" aria-expanded="false" aria-controls="navUserMenu" title="Account and settings"></button>
+          <div class="nav-user-menu" id="navUserMenu">
+            <div class="nav-menu-who" id="navUserWho"></div>
+            <a class="nav-menu-item${active === 'settings' ? ' nav-active' : ''}" id="navSettingsGear" href="/settings">⚙ Settings</a>
+            <button class="nav-menu-item" id="wk-theme-btn" title="Switch between the classic and new look"></button>
+            <button class="nav-menu-item" id="wk-fb-btn" title="Send feedback">✉ Send feedback</button>
+            <a class="nav-menu-item" id="wk-gh-link" href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer" title="Buzzowl on GitHub: source code, issues, discussions">GitHub ↗</a>
+            <div class="nav-menu-sep"></div>
+            <button class="nav-menu-item nav-logout" id="navLogoutBtn">Log out</button>
+          </div>
+        </div>
       </div>
     `;
+    if (!document.getElementById('wk-nav-backdrop')) {
+      const bd = document.createElement('div');
+      bd.id = 'wk-nav-backdrop';
+      bd.addEventListener('click', closeNavMenus);
+      document.body.appendChild(bd);
+    }
 
-    initNavOverflow();
+    applyScreenVisibility();
+    initNavMenus();
 
     // Feedback modal — inject once into document.body
     if (!document.getElementById('wk-fb-overlay')) {
@@ -380,7 +599,9 @@
       });
     }
 
+
     document.getElementById('wk-fb-btn').addEventListener('click', () => {
+      closeNavMenus();
       document.getElementById('wk-fb-subject').value = '';
       document.getElementById('wk-fb-message').value = '';
       document.getElementById('wk-fb-status').textContent = '';
@@ -398,9 +619,11 @@
         } catch (_) {}
       }
       localStorage.removeItem('wk_token');
+      try { localStorage.removeItem(HIDDEN_KEY); localStorage.removeItem(ROLE_KEY); } catch (_) {}
       location.reload();
     });
 
+    try { window.wkRefreshThemeBtn(); } catch (_) {}
     loadNavbarUser();
 
     // Page-view beacon for the evaluation — one prompt_log row per page load.
@@ -414,65 +637,52 @@
     } catch (_) {}
   };
 
-  // ── Nav overflow ──────────────────────────────────────────────────────
-  // The bar is a single nowrap flex row and every item has white-space:nowrap,
-  // so once brand + links + page actions + the user/logout cluster are wider
-  // than the viewport there is nothing left to give and the trailing controls
-  // (theme toggle, org chip, logout) are simply pushed off the right edge.
-  // Rather than let that happen, park the links that do not fit behind a "⋯"
-  // menu: the auth controls on the right stay reachable at any width, and
-  // every link is still one click away.
+  // ── Menus, drawer, compact mode ───────────────────────────────────────
+  // Wide screens: primary links in the bar, the rest under "More", account
+  // things under the user button. Below 900px — or whenever the bar would not
+  // fit, e.g. a long record name plus page actions — the bar goes compact: a ☰
+  // button opens a drawer with every screen, and page actions get a row of
+  // their own, so nothing is ever pushed off the right edge.
 
-  // The nav links in their canonical order, captured once at render time.
-  let _navLinkOrder = [];
+  function setMenu(btnId, menuId, open) {
+    const btn = document.getElementById(btnId);
+    const menu = document.getElementById(menuId);
+    if (menu) menu.classList.toggle('nav-menu-open', open);
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function setDrawer(open) {
+    const drawer = document.getElementById('navDrawer');
+    const btn = document.getElementById('navBurger');
+    const bd = document.getElementById('wk-nav-backdrop');
+    if (drawer) drawer.classList.toggle('nav-drawer-open', open);
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (bd) bd.classList.toggle('nav-backdrop-open', open);
+  }
+  function closeNavMenus() {
+    setMenu('navMoreBtn', 'navMoreMenu', false);
+    setMenu('navUserDisplay', 'navUserMenu', false);
+    setDrawer(false);
+  }
+  window.navbarCloseMenus = closeNavMenus;
 
-  function closeNavMore() {
-    const menu = document.getElementById('navMoreMenu');
-    const btn  = document.getElementById('navMoreBtn');
-    if (menu) menu.classList.remove('nav-more-open');
-    if (btn)  btn.setAttribute('aria-expanded', 'false');
+  function isCarbonRail() {
+    return document.documentElement.getAttribute('data-theme') === 'carbon' && window.innerWidth > 900;
   }
 
   function reflowNav() {
-    const nav   = document.getElementById('main-nav');
-    const links = document.getElementById('navLinks');
-    const wrap  = document.getElementById('navMoreWrap');
-    const menu  = document.getElementById('navMoreMenu');
-    const btn   = document.getElementById('navMoreBtn');
-    if (!nav || !links || !wrap || !menu) return;
-
-    // Reset: every link back into the bar, in the canonical order. Restoring
-    // from a remembered list rather than from the menu's own order matters —
-    // the admin-only links are revealed after the first reflow has already
-    // run, so the menu does not always hold a contiguous tail of the bar.
-    // appendChild moves existing nodes, so this re-sorts in place.
-    _navLinkOrder.forEach(el => links.appendChild(el));
-    closeNavMore();
-    wrap.style.display = 'none';
-    if (btn) btn.classList.remove('nav-more-active');
-
-    // Carbon renders #main-nav as a fixed vertical rail that scrolls on its
-    // own (and its <900px fallback scrolls horizontally), so nothing is ever
-    // pushed out of reach there — leave the links alone.
-    if (document.documentElement.getAttribute('data-theme') === 'carbon') return;
-
-    const fits = () => nav.scrollWidth <= nav.clientWidth;
-    if (fits()) return;
-
-    wrap.style.display = '';
-    // Hidden admin-only links measure zero and must not be parked in the menu,
-    // where they would stay invisible.
-    const items = Array.prototype.filter.call(
-      links.children, el => el.style.display !== 'none'
-    );
-    for (let i = items.length - 1; i >= 0 && !fits(); i--) {
-      menu.insertBefore(items[i], menu.firstChild);
+    const nav = document.getElementById('main-nav');
+    if (!nav) return;
+    const wasCompact = nav.classList.contains('nav-compact');
+    // Measure the wide layout; removing and re-adding the class in the same
+    // task never paints, so there is no flicker.
+    nav.classList.remove('nav-compact');
+    let compact = false;
+    if (!isCarbonRail()) {
+      compact = window.innerWidth <= 900 || nav.scrollWidth > nav.clientWidth + 1;
     }
-    if (!menu.children.length) { wrap.style.display = 'none'; return; }
-    // Keep the "you are here" cue when the active page got parked.
-    if (btn && menu.querySelector('.nav-active')) btn.classList.add('nav-more-active');
+    nav.classList.toggle('nav-compact', compact);
+    if (wasCompact !== compact) closeNavMenus();
   }
-
   window.navbarReflow = reflowNav;
 
   let _reflowTimer = null;
@@ -481,35 +691,55 @@
     _reflowTimer = setTimeout(reflowNav, 120);
   }
 
-  function initNavOverflow() {
-    const links = document.getElementById('navLinks');
-    _navLinkOrder = links ? Array.prototype.slice.call(links.children) : [];
-    const btn = document.getElementById('navMoreBtn');
-    if (btn) {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const menu = document.getElementById('navMoreMenu');
-        const open = menu.classList.toggle('nav-more-open');
-        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  let _globalNavHandlers = false;
+  function initNavMenus() {
+    const more = document.getElementById('navMoreBtn');
+    const user = document.getElementById('navUserDisplay');
+    const burger = document.getElementById('navBurger');
+    if (more) more.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = more.getAttribute('aria-expanded') !== 'true';
+      setMenu('navUserDisplay', 'navUserMenu', false);
+      setMenu('navMoreBtn', 'navMoreMenu', open);
+    });
+    if (user) user.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = user.getAttribute('aria-expanded') !== 'true';
+      setMenu('navMoreBtn', 'navMoreMenu', false);
+      setDrawer(false);
+      setMenu('navUserDisplay', 'navUserMenu', open);
+    });
+    if (burger) burger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenu('navUserDisplay', 'navUserMenu', false);
+      setDrawer(burger.getAttribute('aria-expanded') !== 'true');
+    });
+
+    if (!_globalNavHandlers) {
+      _globalNavHandlers = true;
+      document.addEventListener('click', (e) => {
+        const nav = document.getElementById('main-nav');
+        const inMore = e.target.closest && e.target.closest('#navMoreWrap');
+        const inUser = e.target.closest && e.target.closest('#navUserWrap');
+        const inDrawer = e.target.closest && e.target.closest('#navDrawer');
+        if (!inMore) setMenu('navMoreBtn', 'navMoreMenu', false);
+        if (!inUser) setMenu('navUserDisplay', 'navUserMenu', false);
+        if (!inDrawer && !(e.target.closest && e.target.closest('#navBurger'))) setDrawer(false);
+        if (!nav) return;
       });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeNavMenus();
+      });
+      window.addEventListener('resize', scheduleReflow);
     }
-    document.addEventListener('click', (e) => {
-      const wrap = document.getElementById('navMoreWrap');
-      if (wrap && !wrap.contains(e.target)) closeNavMore();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeNavMore();
-    });
-    window.addEventListener('resize', scheduleReflow);
 
     // The bar keeps growing after this first measurement: pages fill the
     // subtitle with the record's name once it loads, and action buttons
-    // relabel themselves ("Scan jobs" → "Scanning…"). Watch the two boxes that
-    // can change width and re-measure — observing them rather than the links
-    // box means reflowNav's own DOM moves cannot retrigger this.
+    // relabel themselves ("Scan jobs" → "Scanning…"). Watch the boxes that can
+    // change width and re-measure.
     if (window.ResizeObserver) {
       const ro = new ResizeObserver(scheduleReflow);
-      ['navSubtitle', 'navTools'].forEach(id => {
+      ['navSubtitle', 'navActions', 'navUserDisplay'].forEach(id => {
         const el = document.getElementById(id);
         if (el) ro.observe(el);
       });
@@ -523,12 +753,12 @@
 
   async function loadNavbarUser() {
     const token = localStorage.getItem('wk_token');
-    const userEl   = document.getElementById('navUserDisplay');
-    const logoutEl = document.getElementById('navLogoutBtn');
+    const userEl = document.getElementById('navUserDisplay');
+    const wrap = document.getElementById('navUserWrap');
     if (!userEl) return;
     if (!token) {
       userEl.textContent = '';
-      if (logoutEl) logoutEl.style.display = 'none';
+      if (wrap) wrap.style.display = 'none';
       return;
     }
     try {
@@ -537,47 +767,51 @@
       });
       if (res.ok) {
         const d = await res.json();
-        userEl.textContent = `${d.org.slug}/${d.user.username}`;
-        if (logoutEl) logoutEl.style.display = '';
+        const who = d.user.display_name || d.user.username;
+        userEl.textContent = '';
+        const initials = document.createElement('span');
+        initials.className = 'nav-user-initials';
+        initials.textContent = who.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+        const name = document.createElement('span');
+        name.className = 'nav-user-name';
+        name.textContent = `${who} ▾`;
+        userEl.append(initials, name);
+        userEl.title = `${d.org.slug}/${d.user.username} — account and settings`;
+        const whoEl = document.getElementById('navUserWho');
+        if (whoEl) whoEl.textContent = `${d.org.name || d.org.slug} · ${d.user.username}${d.user.role === 'admin' ? ' (admin)' : ''}`;
+        if (wrap) wrap.style.display = '';
         window.userRole = d.user.role;
+        _isAdmin = d.user.role === 'admin';
+        writeCache(ROLE_KEY, d.user.role);
+        _screens = { hidden: (d.screens && d.screens.hidden) || [], mine: (d.screens && d.screens.mine) || [] };
+        writeCache(HIDDEN_KEY, _screens);
+        applyScreenVisibility();
         const thanksBar = document.getElementById('wk-thanks-bar');
         if (d.user.thanks_banner) showThanksBar(document.getElementById('main-nav'));
         else if (thanksBar) thanksBar.remove();
         // UI A/B: apply the user's opted-in theme + cache it so the pre-paint
         // snippet in <head> can set it instantly (no flash) on the next load.
         try { window.wkApplyTheme(d.user.ui_variant || 'classic'); } catch (_) {}
-        // Show the design toggle for EVERY logged-in user (not just admins, who
-        // are the only ones who can reach Settings).
         try { window.wkRefreshThemeBtn(); } catch (_) {}
-        // Reveal admin-only nav links (Agents, Research) for admins
-        if (d.user.role === 'admin') {
-          document.querySelectorAll('#main-nav [data-admin-only]').forEach(el => { el.style.display = ''; });
-        }
-        // Gear icon → /settings for admins
-        const existingGear = document.getElementById('navSettingsGear');
-        if (existingGear) existingGear.remove();
-        if (d.user.role === 'admin') {
-          const gear = document.createElement('a');
-          gear.id = 'navSettingsGear';
-          gear.href = '/settings';
-          gear.textContent = '⚙';
-          gear.title = 'Settings';
-          gear.style.cssText = 'color:var(--c-faint2, #444);text-decoration:none;font-size:0.85rem;margin-left:0.5rem;transition:color 0.15s';
-          gear.onmouseenter = () => { gear.style.color = '#9cdcfe'; };
-          gear.onmouseleave = () => { gear.style.color = '#444'; };
-          userEl.parentNode.insertBefore(gear, userEl.nextSibling);
-        }
-        // The org chip, logout, gear and admin links all only appear once
+        // The user button, admin links and hidden screens only settle once
         // /api/auth/me answers — that is when the bar reaches its real width.
         reflowNav();
       } else {
         userEl.textContent = '';
-        if (logoutEl) logoutEl.style.display = 'none';
+        if (wrap) wrap.style.display = 'none';
       }
     } catch (_) {
       userEl.textContent = '';
     }
   }
+
+  // Settings › Screens calls this after a save so the bar updates at once.
+  window.navbarSetHiddenScreens = function (hidden, mine) {
+    _screens = { hidden: hidden || [], mine: mine || [] };
+    writeCache(HIDDEN_KEY, _screens);
+    applyScreenVisibility();
+    reflowNav();
+  };
 
   // Call this after a successful login so the user chip updates without a reload.
   window.navbarRefreshUser = loadNavbarUser;
@@ -600,8 +834,10 @@
   window.wkRefreshThemeBtn = function () {
     const btn = document.getElementById('wk-theme-btn');
     if (!btn) return;
-    const carbon = (window.wkThemeVariant || 'classic') === 'carbon';
-    btn.textContent = carbon ? '◑ Classic look' : '◑ New look';
+    let cached = 'classic';
+    try { cached = localStorage.getItem('wk_theme') || 'classic'; } catch (_) {}
+    const carbon = (window.wkThemeVariant || cached) === 'carbon';
+    btn.textContent = carbon ? '◑ Back to the classic look' : '◑ Try the new look';
     btn.title = carbon ? 'Switch back to the classic look' : 'Try the new IBM-style look (just for you)';
     if (localStorage.getItem('wk_token')) btn.style.display = '';
   };
