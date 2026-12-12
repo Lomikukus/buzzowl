@@ -138,12 +138,87 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
 .empty-state { text-align: center; padding: 3rem 1rem; color: var(--c-faint, #555); }
 .empty-state a { color: var(--c-accent, #4ec9b0); }
 .loading-text { color: var(--c-faint2, #444); font-size: 0.82rem; padding: 2rem; text-align: center; }
+
+/* ── Signals | Feed tabs ─────────────────────────────────────────────── */
+.view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.view[hidden] { display: none; }
+.view-tabs { display: flex; align-items: flex-end; gap: 0.2rem; padding: 0.5rem 1rem 0; background: var(--c-bg2, #1a1a1a); flex-shrink: 0; }
+.view-tab { background: none; border: 1px solid transparent; border-bottom: none; color: var(--c-muted, #888); font-size: 0.8rem; font-weight: 600;
+  padding: 0.35rem 0.9rem; border-radius: 6px 6px 0 0; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; }
+.view-tab:hover { color: var(--c-text, #d4d4d4); }
+.view-tab.active { color: var(--c-texthi, #e6e6e6); background: var(--c-bg, #1e1e1e); border-color: var(--c-linefaint, #222); }
+.view-tab .vt-count { font-size: 0.62rem; background: var(--c-accenttint, #1a3a2e); color: var(--c-accent, #4ec9b0); border-radius: 8px; padding: 0 0.4rem; }
+.view-tab .vt-count:empty { display: none; }
+
+/* ── Feed list ──────────────────────────────────────────────────────── */
+.feed-list { max-width: 980px; margin: 0 auto; padding-top: 0.6rem; }
+.feed-day { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--c-faint, #555); margin: 1rem 0 0.35rem; }
+.feed-row { display: grid; grid-template-columns: 3.4rem 1fr auto; gap: 0.6rem; padding: 0.55rem 0.75rem; border: 1px solid var(--c-linefaint, #222);
+  border-radius: 6px; background: var(--c-bg2, #1a1a1a); margin-bottom: 0.35rem; }
+.feed-row.read { opacity: 0.55; }
+.feed-time { font-size: 0.7rem; color: var(--c-muted, #888); padding-top: 0.12rem; font-variant-numeric: tabular-nums; }
+.feed-main { min-width: 0; display: flex; flex-direction: column; gap: 0.22rem; }
+.feed-top { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+.feed-client { font-size: 0.64rem; font-weight: 700; padding: 0.05rem 0.45rem; border-radius: 8px; background: var(--c-accenttint, #1a3a2e);
+  color: var(--c-accent, #4ec9b0); text-decoration: none; }
+.feed-client:hover { text-decoration: underline; }
+.feed-client.weak { background: none; border: 1px dashed var(--c-line3, #3a3a3a); color: var(--c-muted, #888); }
+.feed-source { font-size: 0.64rem; color: var(--c-muted, #888); border: 1px solid var(--c-line, #2a2a2a); border-radius: 8px; padding: 0.02rem 0.4rem; }
+.feed-kind { font-size: 0.6rem; color: var(--c-faint, #555); }
+.feed-signal { font-size: 0.6rem; font-weight: 700; color: #d7ba7d; border: 1px solid #4a3f22; border-radius: 8px; padding: 0.02rem 0.4rem; }
+.feed-title { font-size: 0.86rem; font-weight: 600; color: var(--c-texthi, #e6e6e6); text-decoration: none; line-height: 1.35; }
+.feed-title:hover { text-decoration: underline; }
+.feed-summary { font-size: 0.74rem; color: var(--c-muted, #888); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.feed-actions { display: flex; align-items: flex-start; gap: 0.3rem; }
+.feed-unread { width: 7px; height: 7px; border-radius: 50%; background: var(--c-accent, #4ec9b0); margin-top: 0.4rem; }
+.feed-check { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.74rem; color: var(--c-muted, #888); cursor: pointer; }
+.feed-status-line { font-size: 0.7rem; color: var(--c-faint, #555); text-align: center; margin: 0.8rem 0 0; }
+
+/* ── Feed sources editor ────────────────────────────────────────────── */
+.fs-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 50; align-items: flex-start; justify-content: center; padding: 4vh 0; }
+.fs-modal.open { display: flex; }
+.fs-box { background: var(--c-bg, #1e1e1e); border: 1px solid var(--c-line2, #333); border-radius: 8px; width: min(1040px, 95vw); max-height: 92vh; display: flex; flex-direction: column; }
+.fs-head { padding: 1rem 1.2rem 0.6rem; border-bottom: 1px solid var(--c-linefaint, #222); }
+.fs-head h3 { font-size: 0.98rem; color: var(--c-texthi, #e6e6e6); margin-bottom: 0.2rem; }
+.fs-head p { font-size: 0.74rem; color: var(--c-muted, #888); }
+.fs-body { overflow: auto; padding: 0.4rem 1.2rem 1rem; }
+.fs-section { margin-top: 1rem; }
+.fs-section h4 { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--c-faint, #555); margin-bottom: 0.45rem; display: flex; align-items: center; gap: 0.5rem; }
+.fs-table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+.fs-table th { text-align: left; font-weight: 600; color: var(--c-faint, #555); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; padding: 0.25rem 0.35rem; }
+.fs-table td { padding: 0.3rem 0.35rem; border-top: 1px solid var(--c-linefaint, #222); vertical-align: top; }
+.fs-input { width: 100%; background: var(--c-surface, #252526); border: 1px solid var(--c-line2, #333); color: var(--c-text, #d4d4d4); border-radius: 4px; padding: 0.25rem 0.4rem; font-size: 0.75rem; }
+.fs-input:focus { outline: none; border-color: var(--c-accent, #4ec9b0); }
+textarea.fs-input { font-family: var(--c-font-mono, monospace); resize: vertical; min-height: 2.1rem; }
+.fs-url { font-family: var(--c-font-mono, monospace); }
+.fs-pill { display: inline-block; font-size: 0.64rem; border-radius: 8px; padding: 0.02rem 0.45rem; white-space: nowrap; max-width: 15rem; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.fs-pill.ok { background: var(--c-postint, #0d2a1a); color: var(--c-accent, #4ec9b0); }
+.fs-pill.err { background: var(--c-redtint, #3a1010); color: var(--c-red, #f14c4c); }
+.fs-pill.none { color: var(--c-faint, #555); border: 1px solid var(--c-line, #2a2a2a); }
+.fs-btn { background: var(--c-surface, #252526); border: 1px solid var(--c-line2, #333); color: var(--c-muted, #888); border-radius: 4px; padding: 0.2rem 0.55rem; font-size: 0.72rem; cursor: pointer; white-space: nowrap; }
+.fs-btn:hover { color: var(--c-text, #d4d4d4); border-color: var(--c-faint, #555); }
+.fs-btn.primary { border-color: #2e7d32; color: #9ec99e; }
+.fs-btn.danger:hover { color: var(--c-red, #f14c4c); border-color: var(--c-red, #f14c4c); }
+.fs-opts { display: flex; flex-wrap: wrap; gap: 0.6rem 1.2rem; align-items: center; font-size: 0.76rem; color: var(--c-muted, #888); }
+.fs-test { margin-top: 0.6rem; border: 1px solid var(--c-line, #2a2a2a); border-radius: 6px; padding: 0.55rem 0.75rem; font-size: 0.74rem; background: var(--c-bg2, #1a1a1a); }
+.fs-test[hidden] { display: none; }
+.fs-test ul { margin: 0.35rem 0 0 1rem; }
+.fs-test li { margin: 0.12rem 0; color: var(--c-text, #d4d4d4); }
+.fs-test .fs-test-err { color: var(--c-red, #f14c4c); }
+.fs-foot { display: flex; align-items: center; gap: 0.5rem; padding: 0.7rem 1.2rem; border-top: 1px solid var(--c-linefaint, #222); }
+.fs-foot .fs-msg { font-size: 0.72rem; color: var(--c-muted, #888); margin-right: auto; }
 </style>
 </head>
 <body>
 <div class="page">
   <nav id="main-nav"></nav>
 
+  <div class="view-tabs" role="tablist" aria-label="News views">
+    <button class="view-tab active" id="tabSignals" role="tab" aria-selected="true" data-view="signals">Signals</button>
+    <button class="view-tab" id="tabFeed" role="tab" aria-selected="false" data-view="feed">Feed <span class="vt-count" id="feedUnreadCount"></span></button>
+  </div>
+
+  <div class="view" id="signalsView" role="tabpanel" aria-labelledby="tabSignals">
   <!-- Filter bar -->
   <div class="filter-bar">
     <span class="filter-label">Show</span>
@@ -223,6 +298,87 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
       <a href="/agents">Open Agents dashboard →</a>
     </div>
     <div class="loading-text" id="loadingText">Loading…</div>
+  </div>
+  </div><!-- /signalsView -->
+
+  <!-- Feed: headlines from RSS/Atom feeds (newsfeeds.py) -->
+  <div class="view" id="feedView" role="tabpanel" aria-labelledby="tabFeed" hidden>
+    <div class="filter-bar">
+      <span class="filter-label">Client</span>
+      <select class="filter-select" id="feedClient">
+        <option value="">All headlines</option>
+        <option value="__client">Any client</option>
+        <option value="__org">Not client-specific</option>
+      </select>
+      <div class="filter-divider"></div>
+      <span class="filter-label">Source</span>
+      <select class="filter-select" id="feedSource"><option value="">All sources</option></select>
+      <div class="filter-divider"></div>
+      <span class="filter-label">Period</span>
+      <select class="filter-select" id="feedPeriod">
+        <option value="1">Last 24 hours</option>
+        <option value="7" selected>Last 7 days</option>
+        <option value="30">Last 30 days</option>
+        <option value="0">All</option>
+      </select>
+      <div class="filter-divider"></div>
+      <label class="feed-check"><input type="checkbox" id="feedUnread"> Unread only</label>
+      <span class="signal-count" id="feedCount"></span>
+      <button class="refresh-btn" id="feedMarkAll" style="margin-left:auto">✓ Mark all read</button>
+      <button class="refresh-btn" id="feedReload" style="margin-left:0.4rem">↻ Reload</button>
+      <button class="refresh-btn" id="feedFetchNow" style="margin-left:0.4rem;display:none" title="Read all feeds now (admin)">⟳ Fetch feeds now</button>
+      <button class="refresh-btn" id="feedSourcesBtn" style="margin-left:0.4rem;display:none" title="General feeds, client search feeds, custom feeds (admin)">⚙ Feed sources</button>
+    </div>
+    <div class="content">
+      <div class="feed-list" id="feedList"></div>
+      <div class="load-more-row" id="feedMoreRow" style="display:none"><button class="load-more-btn" id="feedMore">Load more</button></div>
+      <div class="empty-state" id="feedEmpty" style="display:none">
+        No headlines yet. Feeds are read every hour — general business feeds plus a news search for each client.
+      </div>
+      <div class="loading-text" id="feedLoading">Loading…</div>
+      <div class="feed-status-line" id="feedStatusLine"></div>
+    </div>
+  </div>
+
+  <!-- Feed sources editor (admin) -->
+  <div class="fs-modal" id="fsModal" role="dialog" aria-modal="true" aria-labelledby="fsTitle">
+    <div class="fs-box">
+      <div class="fs-head">
+        <h3 id="fsTitle">News feed sources</h3>
+        <p>RSS, Atom and RDF feeds are read every hour without an AI model. Headlines that name a client are linked to it; the rest show as general news.</p>
+      </div>
+      <div class="fs-body">
+        <div class="fs-section">
+          <h4>General feeds <button class="fs-btn" id="fsAddFeed">+ Add feed</button><button class="fs-btn" id="fsAddDefaults">+ Defaults</button></h4>
+          <table class="fs-table">
+            <thead><tr><th style="width:2rem">On</th><th style="width:22%">Label</th><th>Feed URL</th><th style="width:16rem">Last fetch</th><th style="width:7.5rem"></th></tr></thead>
+            <tbody id="fsGeneric"></tbody>
+          </table>
+        </div>
+        <div class="fs-section">
+          <h4>Client news search</h4>
+          <div class="fs-opts">
+            <label>Search with <select class="filter-select" id="fsEngine"></select></label>
+            <label>Region <select class="filter-select" id="fsLocale"></select></label>
+            <label class="feed-check"><input type="checkbox" id="fsDefaultOn"> On for clients without their own setting</label>
+            <label class="feed-check" title="Needs an AI model; without one headlines are still collected"><input type="checkbox" id="fsEscalate"> Turn important client headlines into signals</label>
+          </div>
+        </div>
+        <div class="fs-section">
+          <h4>Per client</h4>
+          <table class="fs-table">
+            <thead><tr><th style="width:17%">Client</th><th style="width:9rem">Search feed</th><th style="width:22%">Also known as <span style="text-transform:none;letter-spacing:0">(comma-separated)</span></th><th>Own feeds <span style="text-transform:none;letter-spacing:0">(one per line: Label | URL)</span></th><th style="width:5rem"></th></tr></thead>
+            <tbody id="fsClients"></tbody>
+          </table>
+        </div>
+        <div class="fs-test" id="fsTest" hidden></div>
+      </div>
+      <div class="fs-foot">
+        <span class="fs-msg" id="fsMsg"></span>
+        <button class="fs-btn" id="fsCancel">Cancel</button>
+        <button class="fs-btn primary" id="fsSave">Save</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -630,6 +786,374 @@ function relativeAge(iso) {
 // ── Init ──────────────────────────────────────────────────────────────────────
 loadClients();
 loadSignals();   // loadOppScores() fires after the first signal paint (see loadSignals)
+</script>
+<script>
+// ── Feed tab: headlines from RSS/Atom feeds (newsfeeds.py, /api/news/*) ──────
+// Feed text is untrusted: every node below is built with createElement and
+// textContent, and only http(s) article links are used.
+(function () {
+  const $ = id => document.getElementById(id);
+  const JH = () => ({ ...H(), 'Content-Type': 'application/json' });
+  const PAGE = 50;
+  let items = [], hasMore = false, started = false, canEdit = false, polling = null;
+
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') e.className = v;
+      else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v);
+      else if (k === 'value') e.value = v;
+      else if (k === 'checked') e.checked = !!v;
+      else e.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const kid of kids.flat(Infinity)) {
+      if (kid == null || kid === false) continue;
+      e.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    }
+    return e;
+  }
+  const safeUrl = u => { try { const x = new URL(String(u || ''), location.href); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (_) { return ''; } };
+  const isoAgo = days => new Date(Date.now() - days * 864e5).toISOString().slice(0, 19) + 'Z';
+  function ago(iso) {
+    const t = Date.parse(iso || ''); if (!t) return '';
+    const m = Math.max(0, Math.floor((Date.now() - t) / 60000));
+    if (m < 2) return 'just now'; if (m < 60) return m + ' min ago';
+    const hr = Math.floor(m / 60); if (hr < 24) return hr + ' h ago';
+    return Math.floor(hr / 24) + ' d ago';
+  }
+
+  // ── views ────────────────────────────────────────────────────────────────
+  function showView(v) {
+    const feed = v === 'feed';
+    $('signalsView').hidden = feed;
+    $('feedView').hidden = !feed;
+    $('tabSignals').classList.toggle('active', !feed);
+    $('tabFeed').classList.toggle('active', feed);
+    $('tabSignals').setAttribute('aria-selected', String(!feed));
+    $('tabFeed').setAttribute('aria-selected', String(feed));
+    history.replaceState(null, '', location.pathname + location.search + (feed ? '#feed' : ''));
+    if (feed && !started) { started = true; init(); }
+  }
+  document.querySelectorAll('.view-tab').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
+
+  async function init() {
+    await loadMeta();
+    await reload();
+  }
+
+  async function loadMeta() {
+    try {
+      const [cr, fr] = await Promise.all([fetch('/api/clients', { headers: H() }), fetch('/api/news/feeds', { headers: H() })]);
+      const wanted = new URLSearchParams(location.search).get('client');
+      if (cr.ok) {
+        const sel = $('feedClient');
+        for (const c of ((await cr.json()).clients || [])) {
+          if (sel.querySelector(`option[value="${Number(c.id)}"]`)) continue;
+          sel.append(h('option', { value: String(c.id) }, c.name));
+          if (wanted && c.name === wanted) sel.value = String(c.id);
+        }
+      }
+      if (fr.ok) {
+        const cfg = await fr.json();
+        canEdit = !!cfg.can_edit;
+        $('feedFetchNow').style.display = canEdit ? '' : 'none';
+        $('feedSourcesBtn').style.display = canEdit ? '' : 'none';
+        showStatus(cfg.running, cfg.last_run);
+        if (cfg.running) pollStatus();
+      }
+    } catch (_) { /* filters stay minimal */ }
+  }
+
+  // ── list ─────────────────────────────────────────────────────────────────
+  function query(before) {
+    const p = new URLSearchParams({ limit: PAGE });
+    const c = $('feedClient').value;
+    if (c === '__client') p.set('scope', 'client');
+    else if (c === '__org') p.set('scope', 'org');
+    else if (c) p.set('client_id', c);
+    if ($('feedSource').value) p.set('source', $('feedSource').value);
+    const days = Number($('feedPeriod').value);
+    if (days) p.set('since', isoAgo(days));
+    if ($('feedUnread').checked) p.set('unread', 'true');
+    if (before) p.set('before', before); else p.set('sources', 'true');
+    return p;
+  }
+
+  async function reload() {
+    items = []; hasMore = false;
+    render();
+    $('feedLoading').style.display = 'block';
+    $('feedLoading').textContent = 'Loading…';
+    await fetchPage();
+    refreshUnreadCount();
+  }
+
+  async function fetchPage(before) {
+    try {
+      const r = await fetch('/api/news/items?' + query(before), { headers: H() });
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) { $('feedLoading').textContent = 'Could not load the feed.'; return; }
+      const d = await r.json();
+      const seen = new Set(items.map(i => i.doc_id));
+      items = items.concat((d.items || []).filter(i => !seen.has(i.doc_id)));
+      hasMore = (d.items || []).length === PAGE;
+      if (d.sources) fillSources(d.sources);
+      $('feedLoading').style.display = 'none';
+      render();
+    } catch (e) {
+      $('feedLoading').textContent = 'Could not load the feed.';
+    }
+  }
+
+  function fillSources(list) {
+    const sel = $('feedSource'), keep = sel.value;
+    while (sel.options.length > 1) sel.remove(1);
+    for (const s of list) sel.append(h('option', { value: s.source }, `${s.source} (${s.count})`));
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  }
+
+  function dayLabel(d) {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const that = new Date(d); that.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - that) / 864e5);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+
+  function reasonText(it, clientId) {
+    const m = (it.match || []).find(x => x.client_id === clientId);
+    if (!m) return '';
+    return ({ 'client feed': "from this client's own news search" }[m.reason]) || ('matched: ' + m.reason);
+  }
+
+  function row(it) {
+    const url = safeUrl(it.url);
+    const strong = new Set((it.match || []).filter(m => m.strong).map(m => m.client_id));
+    const when = new Date(it.published_at || Date.now());
+    const top = h('div', { class: 'feed-top' },
+      (it.clients || []).map(c => h('a', {
+        class: 'feed-client' + (strong.has(c.id) ? '' : ' weak'),
+        href: '/client/' + encodeURIComponent(c.name), title: reasonText(it, c.id),
+      }, c.name)),
+      it.source ? h('span', { class: 'feed-source', title: it.feed_label && it.feed_label !== it.source ? 'via ' + it.feed_label : null }, it.source) : null,
+      it.feed_kind === 'client_search' ? h('span', { class: 'feed-kind' }, 'news search') : null,
+      it.escalated ? h('span', { class: 'feed-signal', title: 'Turned into a signal' }, `signal ${it.escalated.relevance}/5`) : null,
+    );
+    const title = url
+      ? h('a', { class: 'feed-title', href: url, target: '_blank', rel: 'noopener noreferrer', title: 'Open the article in a new tab',
+                 onclick: () => markRead([it.doc_id]) }, it.title)
+      : h('span', { class: 'feed-title' }, it.title);
+    const readBtn = h('button', { class: 'card-btn mark-read', title: 'Mark read', disabled: it.read || null,
+                                  onclick: () => markRead([it.doc_id]) }, '✓ Read');
+    return h('div', { class: 'feed-row' + (it.read ? ' read' : ''), 'data-doc': it.doc_id },
+      h('div', { class: 'feed-time', title: when.toLocaleString() }, when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+      h('div', { class: 'feed-main' }, top, title, it.summary ? h('div', { class: 'feed-summary' }, it.summary) : null),
+      h('div', { class: 'feed-actions' }, it.read ? null : h('span', { class: 'feed-unread', title: 'Unread' }), readBtn),
+    );
+  }
+
+  function render() {
+    const list = $('feedList');
+    list.replaceChildren();
+    let lastDay = '';
+    for (const it of items) {
+      const d = new Date(it.published_at || Date.now());
+      const label = dayLabel(d);
+      if (label !== lastDay) { list.append(h('div', { class: 'feed-day' }, label)); lastDay = label; }
+      list.append(row(it));
+    }
+    $('feedEmpty').style.display = (!items.length && $('feedLoading').style.display === 'none') ? 'block' : 'none';
+    $('feedMoreRow').style.display = hasMore ? 'block' : 'none';
+    const n = items.length, clientN = items.filter(i => (i.clients || []).length).length;
+    $('feedCount').textContent = n ? `${n}${hasMore ? '+' : ''} headlines · ${clientN} about clients` : '';
+  }
+
+  async function markRead(ids, all) {
+    try {
+      const r = await fetch('/api/news/items/read', { method: 'POST', headers: JH(), body: JSON.stringify(all ? { all: true } : { doc_ids: ids }) });
+      if (!r.ok) return;
+      for (const it of items) if (all || ids.includes(it.doc_id)) it.read = true;
+      if ($('feedUnread').checked) items = items.filter(i => !i.read);
+      render();
+      refreshUnreadCount();
+    } catch (_) {}
+  }
+
+  async function refreshUnreadCount() {
+    try {
+      const r = await fetch('/api/news/items?unread=true&limit=100&since=' + isoAgo(7), { headers: H() });
+      if (!r.ok) return;
+      const n = ((await r.json()).items || []).length;
+      $('feedUnreadCount').textContent = n ? (n >= 100 ? '99+' : String(n)) : '';
+    } catch (_) {}
+  }
+
+  ['feedClient', 'feedSource', 'feedPeriod', 'feedUnread'].forEach(id => $(id).addEventListener('change', reload));
+  $('feedReload').addEventListener('click', reload);
+  $('feedMarkAll').addEventListener('click', () => markRead(null, true));
+  $('feedMore').addEventListener('click', async () => {
+    const last = items[items.length - 1];
+    $('feedMore').disabled = true;
+    await fetchPage(last && last.published_at);
+    $('feedMore').disabled = false;
+  });
+
+  // ── fetch now + status ───────────────────────────────────────────────────
+  function showStatus(running, last) {
+    const el = $('feedStatusLine');
+    if (running) { el.textContent = 'Reading feeds…'; return; }
+    if (!last) { el.textContent = 'Feeds are read every hour.'; return; }
+    const errs = last.feeds_failed ? ` · ${last.feeds_failed} feed(s) failed` : '';
+    el.textContent = `Last read ${ago(last.finished_at)}: ${last.feeds_fetched} feed(s), ${last.items_new} new headline(s)${errs}. Feeds are read every hour.`;
+  }
+
+  function pollStatus() {
+    if (polling) return;
+    polling = setInterval(async () => {
+      try {
+        const r = await fetch('/api/news/status', { headers: H() });
+        if (!r.ok) return;
+        const d = await r.json();
+        showStatus(d.running, d.last_run);
+        if (!d.running) { clearInterval(polling); polling = null; reload(); }
+      } catch (_) {}
+    }, 3000);
+  }
+
+  $('feedFetchNow').addEventListener('click', async () => {
+    const btn = $('feedFetchNow');
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/news/refresh', { method: 'POST', headers: H() });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 429) { $('feedStatusLine').textContent = d.detail || 'Please wait a minute.'; }
+      else if (r.ok) { showStatus(true); pollStatus(); }
+    } finally { setTimeout(() => { btn.disabled = false; }, 4000); }
+  });
+
+  // ── feed sources editor (admin) ─────────────────────────────────────────
+  function pill(st) {
+    if (!st || !st.last_status) return h('span', { class: 'fs-pill none' }, 'not read yet');
+    if (st.last_status === 'error') return h('span', { class: 'fs-pill err', title: st.last_error || '' }, 'error: ' + (st.last_error || '?'));
+    const n = st.last_status === 'not modified' ? 'unchanged' : `${st.last_items ?? 0} items, ${st.last_new ?? 0} new`;
+    return h('span', { class: 'fs-pill ok', title: (st.feed_title || '') + (st.feed_format ? ` (${st.feed_format})` : '') }, `${n} · ${ago(st.last_fetched_at)}`);
+  }
+
+  function genericRow(f) {
+    const tr = h('tr', { class: 'fs-generic-row' },
+      h('td', {}, h('input', { type: 'checkbox', class: 'fs-on', checked: f.enabled !== false, 'aria-label': 'Feed enabled' })),
+      h('td', {}, h('input', { class: 'fs-input fs-label', value: f.label || '', placeholder: 'Label', 'aria-label': 'Label' })),
+      h('td', {}, h('input', { class: 'fs-input fs-url', value: f.url || '', placeholder: 'https://…/feed.xml', 'aria-label': 'Feed URL' })),
+      h('td', {}, pill(f.status)),
+      h('td', { style: 'white-space:nowrap' },
+        h('button', { class: 'fs-btn', onclick: e => testFeed(e.target.closest('tr').querySelector('.fs-url').value) }, 'Test'), ' ',
+        h('button', { class: 'fs-btn danger', title: 'Remove', 'aria-label': 'Remove feed', onclick: e => e.target.closest('tr').remove() }, '×')),
+    );
+    return tr;
+  }
+
+  function clientRow(c) {
+    const custom = (c.custom || []).map(f => `${f.label || ''} | ${f.url}`).join('\n');
+    const customPills = (c.custom || []).map(f => h('div', { style: 'margin-top:0.2rem' }, pill(f.status)));
+    return h('tr', { class: 'fs-client-row', 'data-id': String(c.id) },
+      h('td', {}, h('strong', {}, c.name)),
+      h('td', {},
+        h('label', { class: 'feed-check' }, h('input', { type: 'checkbox', class: 'fs-search', checked: c.search }), c.search_explicit ? 'on' : 'default'),
+        c.search_url ? h('div', { style: 'margin-top:0.2rem' }, pill(c.search_status)) : null),
+      h('td', {}, h('input', { class: 'fs-input fs-aliases', value: (c.aliases || []).join(', '), placeholder: 'optional — other names in the press' })),
+      h('td', {}, h('textarea', { class: 'fs-input fs-custom', rows: Math.max(1, (c.custom || []).length), placeholder: 'Press releases | https://…/press.rss' }, custom), customPills),
+      h('td', {}, c.search_url ? h('button', { class: 'fs-btn', title: 'Test this client\'s news search feed', onclick: () => testFeed(c.search_url) }, 'Test search') : null),
+    );
+  }
+
+  let fsDefaults = [];
+  async function openSources() {
+    $('fsMsg').textContent = 'Loading…';
+    $('fsTest').hidden = true;
+    $('fsModal').classList.add('open');
+    try {
+      const r = await fetch('/api/news/feeds', { headers: H() });
+      const d = await r.json();
+      fsDefaults = d.defaults || [];
+      $('fsGeneric').replaceChildren(...(d.generic || []).map(genericRow));
+      const eng = $('fsEngine');
+      eng.replaceChildren(...(d.engines || []).map(e => h('option', { value: e }, { google: 'Google News', bing: 'Bing News', off: 'Off' }[e] || e)));
+      eng.value = d.options.engine;
+      $('fsLocale').replaceChildren(...(d.locales || []).map(l => h('option', { value: l }, l)));
+      $('fsLocale').value = d.options.locale;
+      $('fsDefaultOn').checked = !!d.options.client_search_default;
+      $('fsEscalate').checked = !!d.options.escalate;
+      $('fsClients').replaceChildren(...(d.clients || []).map(clientRow));
+      $('fsMsg').textContent = d.clients && d.clients.length ? '' : 'No clients yet — search feeds appear once clients exist.';
+    } catch (_) { $('fsMsg').textContent = 'Could not load the feed settings.'; }
+  }
+  function closeSources() { $('fsModal').classList.remove('open'); }
+
+  function parseCustom(text) {
+    return text.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+      const i = line.lastIndexOf('|');
+      const label = i === -1 ? '' : line.slice(0, i).trim();
+      const url = (i === -1 ? line : line.slice(i + 1)).trim();
+      return { url, label };
+    });
+  }
+
+  async function saveSources() {
+    const generic = [...document.querySelectorAll('#fsGeneric tr')].map(tr => ({
+      url: tr.querySelector('.fs-url').value.trim(), label: tr.querySelector('.fs-label').value.trim(),
+      enabled: tr.querySelector('.fs-on').checked,
+    })).filter(f => f.url);
+    const clients = [...document.querySelectorAll('#fsClients tr')].map(tr => ({
+      id: Number(tr.dataset.id), search: tr.querySelector('.fs-search').checked,
+      aliases: tr.querySelector('.fs-aliases').value.split(',').map(s => s.trim()).filter(Boolean),
+      custom: parseCustom(tr.querySelector('.fs-custom').value),
+    }));
+    const body = { generic, clients, options: { engine: $('fsEngine').value, locale: $('fsLocale').value,
+                   client_search_default: $('fsDefaultOn').checked, escalate: $('fsEscalate').checked } };
+    $('fsMsg').textContent = 'Saving…';
+    try {
+      const r = await fetch('/api/news/feeds', { method: 'PUT', headers: JH(), body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { $('fsMsg').textContent = (r.status === 403 ? 'Admin only.' : (d.detail || 'Save failed.')); return; }
+      $('fsMsg').textContent = `Saved — ${generic.filter(f => f.enabled).length} general feed(s); new feeds are read on the next run.`;
+      setTimeout(closeSources, 900);
+    } catch (_) { $('fsMsg').textContent = 'Save failed.'; }
+  }
+
+  async function testFeed(url) {
+    const box = $('fsTest');
+    box.hidden = false;
+    box.replaceChildren(h('div', {}, 'Testing ', h('code', {}, url), ' …'));
+    box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    try {
+      const r = await fetch('/api/news/feeds/test', { method: 'POST', headers: JH(), body: JSON.stringify({ url }) });
+      const d = await r.json();
+      if (!d.ok) { box.replaceChildren(h('div', { class: 'fs-test-err' }, '✗ ', url, ' — ', d.error || d.detail || 'failed')); return; }
+      box.replaceChildren(
+        h('div', {}, h('strong', {}, `✓ ${String(d.format || '').toUpperCase()} feed`), d.title ? ` “${d.title}”` : '', ` — ${d.items} item(s)`),
+        h('ul', {}, (d.sample || []).map(s => h('li', {},
+          safeUrl(s.url) ? h('a', { href: safeUrl(s.url), target: '_blank', rel: 'noopener noreferrer', style: 'color:inherit' }, s.title) : s.title,
+          (s.clients || []).map(n => [' ', h('span', { class: 'feed-client' }, n)]))))
+      );
+    } catch (_) { box.replaceChildren(h('div', { class: 'fs-test-err' }, 'Test failed.')); }
+  }
+
+  $('feedSourcesBtn').addEventListener('click', openSources);
+  $('fsCancel').addEventListener('click', closeSources);
+  $('fsSave').addEventListener('click', saveSources);
+  $('fsModal').addEventListener('click', e => { if (e.target === $('fsModal')) closeSources(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('fsModal').classList.contains('open')) closeSources(); });
+  $('fsAddFeed').addEventListener('click', () => { const tr = genericRow({ url: '', label: '', enabled: true }); $('fsGeneric').append(tr); tr.querySelector('.fs-label').focus(); });
+  $('fsAddDefaults').addEventListener('click', () => {
+    const have = new Set([...document.querySelectorAll('#fsGeneric .fs-url')].map(i => i.value.trim()));
+    fsDefaults.filter(f => !have.has(f.url)).forEach(f => $('fsGeneric').append(genericRow({ ...f, enabled: true })));
+  });
+
+  showView(location.hash === '#feed' ? 'feed' : 'signals');
+  if (!started) refreshUnreadCount();
+})();
 </script>
 </body>
 </html>

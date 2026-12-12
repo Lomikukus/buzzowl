@@ -266,6 +266,8 @@ async def put_feeds(body: FeedsBody, user: dict = Depends(current_user)):
         await db.update_org_settings(org_id, {"news_feeds": new_cfg})
     for name, block in updates:
         await db.update_client_metadata(org_id, name, {"news_feeds": block})
+    if updates:
+        context.cache_clear(org_id)                    # /api/clients caches client metadata
     return await get_feeds(user)
 
 

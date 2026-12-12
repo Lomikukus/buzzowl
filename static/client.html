@@ -335,6 +335,7 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
         <button class="tab-btn"        data-tab="findings"   onclick="switchTab('findings')">Findings</button>
         <button class="tab-btn"        data-tab="documents"  onclick="switchTab('documents')">Documents</button>
         <button class="tab-btn"        data-tab="timeline"   onclick="switchTab('timeline')">Timeline</button>
+        <a class="tab-btn" href="/news#feed" onclick="this.href='/news?client='+encodeURIComponent(clientName)+'#feed'" style="margin-left:auto;text-decoration:none" title="Headlines from news feeds that mention this client">News feed →</a>
       </div>
 
       <!-- Overview -->

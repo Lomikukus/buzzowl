@@ -791,3 +791,15 @@ def test_default_feeds_are_https_and_unique():
     cfg = nf.load_config({})
     assert [f["url"] for f in cfg["generic"]] == urls
     assert nf.load_config({"news_feeds": {"generic": [], "seeded": True}})["generic"] == []
+
+
+def test_pages_never_put_feed_text_into_innerhtml():
+    static = Path(__file__).parent.parent / "static"
+    ticker = (static / "components" / "news-ticker.js").read_text()
+    assert "innerHTML" not in ticker and "insertAdjacentHTML" not in ticker
+    assert 'rel = \'noopener noreferrer\'' in ticker
+    news = (static / "news.html").read_text()
+    feed_js = news[news.index("// ── Feed tab"):]
+    assert "innerHTML" not in feed_js and "insertAdjacentHTML" not in feed_js
+    for page in ("today.html", "home.html"):
+        assert (static / page).read_text().count("/static/components/news-ticker.js") == 1
