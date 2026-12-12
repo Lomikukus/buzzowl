@@ -156,12 +156,16 @@ def _parse_dt(value: Any) -> Optional[datetime]:
 
 
 def next_fire(cron_expr: Optional[str], not_before: Optional[datetime] = None) -> Optional[datetime]:
-    """First time the 5-part cron fires at or after `not_before` (UTC). None if invalid."""
+    """First time the 5-part cron fires at or after `not_before`. Evaluated in the
+    running scheduler's timezone (that is how the jobs fire), UTC without one.
+    None if the expression is invalid."""
     if not cron_expr or len(cron_expr.split()) != 5:
         return None
     try:
         from apscheduler.triggers.cron import CronTrigger
-        trig = CronTrigger.from_crontab(cron_expr, timezone="UTC")
+        import context
+        tz = getattr(getattr(context, "_scheduler", None), "timezone", None) or "UTC"
+        trig = CronTrigger.from_crontab(cron_expr, timezone=tz)
     except Exception:
         return None
     start = not_before or datetime.now(timezone.utc)

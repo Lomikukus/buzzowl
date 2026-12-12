@@ -2950,8 +2950,11 @@ async def list_heartbeat_jobs(user: dict = Depends(current_user)):
         if context._scheduler:
             try:
                 job = context._scheduler.get_job(job_id)
-                if job and job.next_fire_time:
-                    next_fire = job.next_fire_time.isoformat()
+                # APScheduler 3.x names it next_run_time (next_fire_time never existed,
+                # so the Cron view showed no next run at all)
+                nrt = getattr(job, "next_run_time", None) if job else None
+                if nrt:
+                    next_fire = nrt.isoformat()
             except Exception:
                 pass
         name = _HB_NAMES.get(hb["agent_type"], hb["agent_type"])
