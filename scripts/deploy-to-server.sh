@@ -12,7 +12,7 @@
 # and data/ - the server generates its own secrets and starts empty - and the
 # Git history. Everything after the server address is passed to install.sh.
 #
-# The server needs Docker and rsync (docs/oracle-cloud.md has the commands).
+# The server needs Docker and rsync.
 
 set -euo pipefail
 

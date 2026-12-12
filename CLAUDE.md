@@ -31,7 +31,7 @@ trust the code and `docs/agents.md` over it.
 - `llm.py` — single provider layer (`openai-compat` and `anthropic` adapters), per-role model routing, usage metering. `plans.py` — hosted plans and budgets.
 - `autonomy.py` — autonomy levels 0–3, daily cap, per-client cooldown, kill switch.
 - `mcp_server.py` — stdio MCP server exposing the knowledge base.
-- `static/` — vanilla-JS pages, no build step.
+- `static/` — vanilla-JS pages, no build step. Third-party libraries are vendored in `static/vendor/` (no CDN; the CSP allows only `'self'` scripts).
 
 ## How an agent run flows
 
@@ -70,7 +70,7 @@ never adds `BUZZOWL_SECRET_KEY` to an install that ran without one (saved keys w
 `./install.sh --domain <name>` turns on `docker-compose.https.yml` (via `COMPOSE_FILE` in `.env`): Caddy in the
 server container's network namespace, so port 8000 stays on loopback and the app sees the proxy as 127.0.0.1
 — do not widen `FORWARDED_ALLOW_IPS` for it. `scripts/deploy-to-server.sh` rsyncs a checkout to a server
-(never `.env` or `data/`, see `scripts/deploy-exclude.txt`); `docs/oracle-cloud.md` is the server guide.
+(never `.env` or `data/`, see `scripts/deploy-exclude.txt`).
 `install.ps1` mirrors `install.sh` step for step (except `--domain`, which is for Linux servers) — change both together. It must stay plain ASCII and
 Windows PowerShell 5.1 compatible; `.gitattributes` keeps the scripts that run in containers on LF.
 

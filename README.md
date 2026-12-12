@@ -113,8 +113,7 @@ curl -fsSL https://raw.githubusercontent.com/Lomikukus/buzzowl/main/install.sh |
 ```
 
 To serve a team over the internet, `./install.sh --domain buzzowl.example.com`
-adds HTTPS with an automatic certificate. [docs/oracle-cloud.md](docs/oracle-cloud.md)
-walks through a free Oracle Cloud server from creating it to the first login.
+adds HTTPS with an automatic certificate.
 
 The first start also builds the hardened browser image the agents fetch pages
 with, from its upstream MIT repo — that adds ~2.5 GB and a few minutes to the
