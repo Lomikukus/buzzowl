@@ -7,7 +7,9 @@ routers/notifications.py — Notification management endpoints.
 """
 
 import asyncio
+import hmac
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -160,8 +162,23 @@ async def send_stale_clients(user: dict = Depends(current_user)):
 async def telegram_webhook(request: Request):
     """Telegram → Buzzowl. /start <code> links a chat to a user, /stop unlinks,
     other messages are answered from the linked user's org knowledge base.
-    Unlinked chats only get a hint. Register with setWebhook when not polling
-    (config notifications.telegram_webhook_url)."""
+    Unlinked chats only get a hint.
+
+    Only in webhook mode (config notifications.telegram_webhook_url), and only
+    for updates carrying the secret registered with setWebhook's secret_token
+    (notifications.telegram_webhook_secret or TELEGRAM_WEBHOOK_SECRET), which
+    Telegram sends back as X-Telegram-Bot-Api-Secret-Token. Anyone can POST to
+    this URL; without the check a forged update with someone's chat id could
+    unlink them or spend their org's LLM budget. No secret configured → closed."""
+    cfg = (config or {}).get("notifications") or {}
+    if not cfg.get("telegram_webhook_url"):
+        raise HTTPException(status_code=404, detail="Telegram webhook is not enabled (the bot polls)")
+    secret = str(cfg.get("telegram_webhook_secret") or os.environ.get("TELEGRAM_WEBHOOK_SECRET") or "")
+    supplied = request.headers.get("x-telegram-bot-api-secret-token", "")
+    if not secret or not hmac.compare_digest(supplied.encode(), secret.encode()):
+        if not secret:
+            logger.warning("Telegram webhook refused: notifications.telegram_webhook_secret is not set")
+        raise HTTPException(status_code=403, detail="Forbidden")
     try:
         body = await request.json()
     except Exception:

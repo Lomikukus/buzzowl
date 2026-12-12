@@ -277,6 +277,10 @@ hosted:
 notifications:
   telegram_polling: true          # bot fetches updates itself every 15 s (works behind NAT)
   telegram_webhook_url: ""        # set to https://<public>/api/telegram/webhook to use a webhook instead (disables polling)
+  # Webhook mode only: a random string (openssl rand -hex 32; or TELEGRAM_WEBHOOK_SECRET
+  # in .env) passed as secret_token to setWebhook. Updates without it are refused, and
+  # without a secret the webhook stays closed.
+  telegram_webhook_secret: ""
 
 # External login (Phase 6b): exchange a JWT from an identity provider — Supabase
 # Auth, Auth0, Keycloak, any OIDC issuer — for a Buzzowl session via
