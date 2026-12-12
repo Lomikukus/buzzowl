@@ -61,6 +61,56 @@ per-client cooldown and a kill switch live in the same settings block. If the LL
 call fails, the deterministic fallback runs, so level ≥ 1 is never worse than
 level 0.
 
+The kill switch stops more than autonomous decisions: while it is on, every
+heartbeat that starts agent runs is skipped (research, OSINT, focus OSINT, match
+monitor, market and jobs monitors, org sweep, client watch jobs). Heartbeats that
+start none keep running — digests, reminders, the action queue, research QA —
+and the Source Monitor only fingerprints pages and flags changes.
+
+## Monitoring level per client
+
+"Check client X more often" is a per-client watch level
+(`clients.metadata.watch_level`, see `monitoring.py`), set on the client page
+(Monitoring box), through `PUT /api/clients/{id}/monitoring`, or in chat:
+
+| Level | Watched pages (no LLM) | News/OSINT refresh | How |
+|---|---|---|---|
+| **paused** | never | never | left out of every client sweep |
+| **normal** | daily Source Monitor sweep | the regular research/OSINT heartbeats | unchanged behaviour |
+| **high** | every 6 h | on change, at least every 72 h | own `client_watch` cron job |
+| **intense** (admin) | every 2 h | on change, at least every 24 h | own `client_watch` cron job |
+
+high and intense clients also count as focus clients when the research/OSINT
+heartbeats pick candidates. Their `client_watch` job is an ordinary row in the
+Cron view (Agents page), so it can be retimed or disabled there.
+
+Guardrails: runs a watch job starts are stamped `trigger_type='watch'` and count
+against `max_autonomous_runs_per_day`; no watch run starts within
+`cooldown_hours` of the client's last watch or autonomous run (so the effective
+news interval is `max(level interval, cooldown_hours)`); the kill switch stops
+watch jobs entirely. When the cap is reached, pages are still checked and changes
+flagged as "New info", but no run starts. `GET /api/clients/{id}/monitoring`
+returns the next page check and the next news refresh, with the reason when
+something blocks them.
+
+Members may change the level of clients they own (primary owner, co-owner or
+their own focus star); admins may change any client; `intense` is admin-only.
+Watched page URLs pass the SSRF guard (`netguard.py`).
+
+## Controlling the app from chat
+
+The knowledge chat (`POST /api/chat`) has control tools besides its search
+tools (`routers/chat_control.py`): `set_client_monitoring`, `add_watched_source`,
+`remove_watched_source`, `list_monitoring`, `pause_agents` / `resume_agents`
+(kill switch, admin), `set_autonomy_level` (admin), `run_match`,
+`create_client` and `draft_outreach`. Each calls the same function as the REST
+endpoint with the signed-in user, so permissions are checked server-side, never
+by the prompt. Client names are matched fuzzily; when several match, the tool
+asks back instead of guessing. The response carries an optional
+`actions: [{tool, summary, ok}]` list of the state-changing calls of that turn.
+Outreach can only be drafted from chat; submitting, approving and sending stay
+human steps on the Outreach page.
+
 ## Watching a run
 
 - **Agents page** (`/agents`) — live tool calls over WebSocket, run history,
