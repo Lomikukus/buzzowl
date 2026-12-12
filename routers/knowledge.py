@@ -1288,6 +1288,18 @@ async def _fetch_event_for_mail(event_link: str, event_name: str) -> str:
 
         await asyncio.sleep(3)  # allow JS to finish rendering
 
+        # The browser follows redirects itself: read nothing unless the tab
+        # ended up on a public address (same check as agent_service_ts).
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.post(
+                f"{camofox_url}/tabs/{tab_id}/evaluate",
+                json={"userId": "server", "expression": "location.href"},
+            )
+        landed = r.json() if r.status_code == 200 else {}
+        landed = str(landed.get("result") or landed.get("value") or "")
+        if not await netguard.ais_public_url(landed):
+            raise ValueError("Camofox landed on a non-public address")
+
         async with httpx.AsyncClient(timeout=20.0) as client:
             r = await client.get(
                 f"{camofox_url}/tabs/{tab_id}/snapshot",
