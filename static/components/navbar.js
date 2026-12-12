@@ -400,7 +400,21 @@
 
   // A hidden screen visited directly: keep the bar, swap the page for a note.
   let _guarded = [];
+  let _guardObserver = null;
+  function hideBesideNav(nav) {
+    for (let el = nav; el && el !== document.body && el.parentNode; el = el.parentNode) {
+      Array.prototype.forEach.call(el.parentNode.children, sib => {
+        if (sib === el || /^(SCRIPT|STYLE|LINK)$/.test(sib.tagName)) return;
+        if (['wk-thanks-bar', 'wk-fb-overlay', 'wk-nav-backdrop', 'wk-screen-off'].includes(sib.id)) return;
+        if (sib.dataset.wkScreenOffDisplay !== undefined) return;
+        sib.dataset.wkScreenOffDisplay = sib.style.display || '';
+        sib.style.display = 'none';
+        _guarded.push(sib);
+      });
+    }
+  }
   function unguard() {
+    if (_guardObserver) { _guardObserver.disconnect(); _guardObserver = null; }
     _guarded.forEach(el => { el.style.display = el.dataset.wkScreenOffDisplay || ''; delete el.dataset.wkScreenOffDisplay; });
     _guarded = [];
     const note = document.getElementById('wk-screen-off');
@@ -416,16 +430,14 @@
     if (document.getElementById('wk-screen-off')) return;
     const nav = document.getElementById('main-nav');
     if (!nav || !nav.parentNode) return;
-    // Hide everything beside the nav, at every level up to <body>.
-    for (let el = nav; el && el !== document.body && el.parentNode; el = el.parentNode) {
-      Array.prototype.forEach.call(el.parentNode.children, sib => {
-        if (sib === el || /^(SCRIPT|STYLE|LINK)$/.test(sib.tagName)) return;
-        if (sib.id === 'wk-thanks-bar' || sib.id === 'wk-fb-overlay' || sib.id === 'wk-nav-backdrop') return;
-        if (sib.dataset.wkScreenOffDisplay !== undefined) return;
-        sib.dataset.wkScreenOffDisplay = sib.style.display || '';
-        sib.style.display = 'none';
-        _guarded.push(sib);
-      });
+    // Hide everything beside the nav, at every level up to <body> — also what
+    // the page adds later (banners, panels), while the note is up.
+    hideBesideNav(nav);
+    if (window.MutationObserver && !_guardObserver) {
+      _guardObserver = new MutationObserver(() => hideBesideNav(nav));
+      for (let el = nav; el && el !== document.body && el.parentNode; el = el.parentNode) {
+        _guardObserver.observe(el.parentNode, { childList: true });
+      }
     }
     const link = LINKS.find(l => l.key === key);
     const mine = new Set((_screens && _screens.mine) || []);
