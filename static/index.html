@@ -487,7 +487,8 @@
                 if (res.ok) {
                     hideLoginOverlay();
                     refreshPipeline();
-                    loadNbaPanel();
+                    // The "who to contact" list lives on Home and Today; Record
+                    // stays on capturing a meeting (loadNbaPanel kept for reuse).
                 } else {
                     clearToken();
                     showLoginOverlay();
@@ -1075,10 +1076,17 @@
     if (d.transcription_mode === 'local' && d.whisper_available) return;
     const note = document.createElement('div');
     note.style.cssText = 'margin:0.8rem auto;max-width:900px;padding:0.6rem 0.9rem;border:1px solid var(--c-warnline, #5a4a2a);border-radius:6px;background:var(--c-warntint, #2a2418);color:var(--c-warn, #d7ba7d);font-size:0.8rem';
-    note.textContent = d.transcription_mode !== 'local'
-      ? 'Ingest-only mode: this server does not transcribe microphone audio (transcription_mode: ' + d.transcription_mode + '). Paste text below or use the companion app; for in-Docker mic transcription rebuild with INSTALL_TRANSCRIBE=1 and set TRANSCRIPTION_MODE=local.'
-      : 'Live transcription unavailable: faster-whisper is not installed in this server build (rebuild with INSTALL_TRANSCRIBE=1).';
-    document.body.prepend(note);
+    // Plain sentence for the rep; the how-to for the admin goes in the tooltip.
+    note.textContent = 'This server does not record audio. Paste a transcript below, or use the Buzzowl Recorder app.';
+    note.title = d.transcription_mode !== 'local'
+      ? 'transcription_mode is ' + d.transcription_mode + '. For in-Docker microphone transcription rebuild with INSTALL_TRANSCRIBE=1 and set TRANSCRIPTION_MODE=local.'
+      : 'faster-whisper is not installed in this server build (rebuild with INSTALL_TRANSCRIBE=1).';
+    note.style.margin = '0.8rem 1.5rem 0';
+    note.style.maxWidth = 'none';
+    // Under the navigation, not above it: the bar must stay at the top.
+    const nav = document.getElementById('main-nav');
+    if (nav && nav.parentNode) nav.parentNode.insertBefore(note, nav.nextSibling);
+    else document.body.prepend(note);
   } catch (e) { /* notice only */ }
 })();
 </script>
