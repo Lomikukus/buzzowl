@@ -100,6 +100,14 @@ _DEFAULT_MARKET_SOURCES = [
     {"url": "https://www.heise.de/", "label": "heise online (tech)"},
 ]
 
+# News ticker: no-LLM RSS/Atom ingestion, hourly off the full hour. Each feed
+# keeps its own minimum interval (newsfeeds.MIN_INTERVAL_MIN), so a tighter
+# cron only re-reads the generic feeds.
+NEWS_FEEDS_CRON = "17 * * * *"
+NEWS_FEEDS_TASK = ("Read the news feeds (RSS/Atom, no LLM): generic business feeds plus a search "
+                   "feed per client; store new headlines, link them to the clients they mention, "
+                   "and turn strong client matches into signals when an LLM is configured.")
+
 _HB_NAMES: dict[str, str] = {
     "enrichment": "Daily Enrichment",
     "research": "Weekday Research",
@@ -117,6 +125,7 @@ _HB_NAMES: dict[str, str] = {
     "rep_digest": "Rep Client Digest",
     "task_reminder": "Task Reminder (email)",
     "research_qa": "Research QA Reviewer",
+    "news_feeds": "News Feeds (RSS/Atom ticker)",
 }
 
 
@@ -2602,6 +2611,14 @@ async def _run_heartbeat_job(hb_id: int, org_id: int, agent_type: str, task: str
             summary = await _run_market_monitor(org_id)
             await db_module.update_agent_run(run_id, "done", output=summary)
 
+        elif agent_type == "news_feeds":
+            # No-LLM RSS/Atom ingestion (newsfeeds.py): fetch due feeds, dedupe,
+            # link items to clients, store type='news_item'. Strong client
+            # matches become signals only when the org has an LLM.
+            import newsfeeds
+            summary = await newsfeeds.run_news_feeds(org_id)
+            await db_module.update_agent_run(run_id, "done", output=summary)
+
         elif agent_type == "jobs_monitor":
             # Scan clients' careers pages → list open positions + infer needs →
             # write need findings that feed the match analysis.
@@ -2689,6 +2706,7 @@ async def _start_heartbeat_scheduler() -> None:
                     "Sample recent agent-written research and flag quality problems (no LLM): "
                     "stale synthesis that lags newer findings, cross-client contamination, and "
                     "claims with no sources. Write flags into each doc + a QA summary report."),
+                "news_feeds": (NEWS_FEEDS_CRON, NEWS_FEEDS_TASK),
             }
             # every org (multi-tenant): each existing org gets the types it lacks
             for org_row in await db_module.list_orgs():

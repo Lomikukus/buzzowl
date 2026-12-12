@@ -42,6 +42,7 @@ from context import (
     pwd_context,
 )
 from routers import auth, pipeline, knowledge, agents, transcription, chat, notifications, internal, products, match, users, feedback, benchmark, evaluation, today, tasks, org_settings, outreach as outreach_router, deals as deals_router, sharing as sharing_router, federation as federation_router, operator as operator_router
+from routers import news as news_router
 from routers.pipeline import (
     ensure_dirs,
     _migrate_legacy_dirs,
@@ -548,6 +549,7 @@ app.include_router(benchmark.router)
 app.include_router(evaluation.router)
 app.include_router(today.router)
 app.include_router(tasks.router)
+app.include_router(news_router.router)
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<rss xmlns:media="http://search.yahoo.com/mrss/" version="2.0">
+  <channel>
+    <generator>NFE/5.0</generator>
+    <title>"Northwind Logistics" - Google News</title>
+    <link>https://news.google.com/search?q=%22Northwind+Logistics%22&amp;hl=de&amp;gl=DE&amp;ceid=DE:de</link>
+    <language>de</language>
+    <item>
+      <title>Northwind Logistics opens a planning hub in Hamburg - Hafen Kurier</title>
+      <link>https://news.google.com/rss/articles/CBMiTEST001?oc=5</link>
+      <guid isPermaLink="false">CBMiTEST001</guid>
+      <pubDate>Fri, 11 Dec 2026 07:40:00 GMT</pubDate>
+      <description>&lt;a href="https://news.google.com/rss/articles/CBMiTEST001?oc=5" target="_blank"&gt;Northwind Logistics opens a planning hub in Hamburg&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color="#6f6f6f"&gt;Hafen Kurier&lt;/font&gt;</description>
+      <source url="https://hafen-kurier.example">Hafen Kurier</source>
+    </item>
+    <item>
+      <title>Spediteur testet E-Lkw auf der A7 - Logistik Heute</title>
+      <link>https://news.google.com/rss/articles/CBMiTEST002?oc=5</link>
+      <guid isPermaLink="false">CBMiTEST002</guid>
+      <pubDate>Wed, 09 Dec 2026 11:00:00 GMT</pubDate>
+      <description>&lt;a href="https://news.google.com/rss/articles/CBMiTEST002?oc=5"&gt;Spediteur testet E-Lkw auf der A7&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color="#6f6f6f"&gt;Logistik Heute&lt;/font&gt;</description>
+      <source url="https://logistik-heute.example">Logistik Heute</source>
+    </item>
+  </channel>
+</rss>

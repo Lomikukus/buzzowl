@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title type="text">Tech Ticker (Test)</title>
+  <link rel="alternate" type="text/html" href="https://tech.example.org/"/>
+  <link rel="self" href="https://tech.example.org/atom.xml"/>
+  <id>urn:uuid:60a76c80-d399-11d9-b93C-0003939e0af6</id>
+  <updated>2026-12-11T10:00:00Z</updated>
+  <entry>
+    <title type="html">Meridian Health picks a new &lt;b&gt;patient portal&lt;/b&gt; vendor</title>
+    <link rel="alternate" type="text/html" href="/news/meridian-portal-123.html"/>
+    <link rel="enclosure" href="https://tech.example.org/img/portal.jpg" type="image/jpeg"/>
+    <id>tag:tech.example.org,2026:meridian-portal-123</id>
+    <published>2026-12-11T08:15:00+01:00</published>
+    <updated>2026-12-11T09:00:00+01:00</updated>
+    <author><name>Max Muster</name></author>
+    <summary type="html">&lt;p&gt;Eleven clinics move to one portal.&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <title>Cloud prices rise again</title>
+    <link href="https://tech.example.org/news/cloud-prices.html"/>
+    <id>tag:tech.example.org,2026:cloud-prices</id>
+    <updated>2026-12-10T12:00:00Z</updated>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Providers pass on energy costs.</p></div></content>
+  </entry>
+  <entry>
+    <title>Entry without any link</title>
+    <id>urn:uuid:no-link</id>
+    <updated>2026-12-10T12:00:00Z</updated>
+  </entry>
+</feed>

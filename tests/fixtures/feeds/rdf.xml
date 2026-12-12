@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns="http://purl.org/rss/1.0/"
+         xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel rdf:about="https://rdf.example.net/">
+    <title>RDF Newsticker (Test)</title>
+    <link>https://rdf.example.net/</link>
+    <description>RSS 1.0 test feed</description>
+    <items><rdf:Seq><rdf:li rdf:resource="https://rdf.example.net/a"/></rdf:Seq></items>
+  </channel>
+  <item rdf:about="https://rdf.example.net/a">
+    <title>Volt &amp; Kettle recalls a kettle series</title>
+    <link>https://rdf.example.net/a</link>
+    <description>A faulty switch affects 4,000 units.</description>
+    <dc:date>2026-12-09T14:00:00+01:00</dc:date>
+  </item>
+  <item rdf:about="https://rdf.example.net/b">
+    <title>Volt and Kettle expands service network</title>
+    <link>https://rdf.example.net/b</link>
+    <dc:date>2026-12-08T14:00:00+01:00</dc:date>
+  </item>
+</rdf:RDF>
