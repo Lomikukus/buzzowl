@@ -2436,6 +2436,8 @@ async def _run_client_watch(org_id: int, hb_id: int) -> dict:
         await db_module.update_client_metadata(org_id, client["name"], {"last_watch_run_at": now_iso})
         run_id = await _fire_news_research(org_id, client["name"], trigger_type=monitoring.WATCH_TRIGGER)
         result.update(fired=run_id is not None, run_id=run_id)
+        if run_id is None:
+            result["reason"] = f"{reason} — but the agent service did not start the run"
         if run_id is not None and summary["changed"]:
             result["escalated"] = await _maybe_escalate_match(org_id, client["name"], run_id)
     patch: dict = {"last_watch_check_at": now_iso, "last_watch_summary": {
