@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<link rel="stylesheet" href="/static/theme.css?v=20260817a">
+<link rel="stylesheet" href="/static/theme.css?v=20261212u">
 <script>try{if(localStorage.getItem('wk_theme')==='carbon')document.documentElement.setAttribute('data-theme','carbon');}catch(e){}</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Settings — Buzzowl</title>
-<script src="/static/components/navbar.js?v=20261201c"></script>
+<script src="/static/components/navbar.js?v=20261212u"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); font-size: 14px; line-height: 1.6; }
@@ -14,7 +14,7 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
 .content { flex: 1; overflow-y: auto; padding: 1.5rem 2rem; max-width: 860px; }
 
 h2 { font-size: 1rem; font-weight: 600; color: var(--c-text, #d4d4d4); margin-bottom: 1rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--c-line, #2a2a2a); }
-.section { margin-bottom: 2.5rem; }
+.section { margin-bottom: 2.5rem; scroll-margin-top: 3.6rem; }
 
 /* Tables */
 table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
@@ -91,6 +91,40 @@ tr:hover td { background: var(--c-linefaint, #222); }
 .denied h3 { color: var(--c-text, #d4d4d4); font-size: 1rem; }
 
 .empty-note { color: var(--c-faint2, #444); font-size: 0.78rem; padding: 0.75rem 0; }
+/* Plain inputs without a class used to fall back to the browser's white boxes. */
+.content input[type=text], .content input[type=email], .content input[type=password],
+.content input[type=number], .content input[type=url], .content input:not([type]),
+.content textarea, .content select:not(.form-select) {
+  background: var(--c-surface, #252526); border: 1px solid var(--c-line2, #333); color: var(--c-text, #d4d4d4);
+  border-radius: 4px; padding: 0.4rem 0.65rem; font-size: 0.84rem; font-family: inherit;
+}
+.content input:focus, .content textarea:focus, .content select:focus { outline: none; border-color: var(--c-accent, #4ec9b0); }
+.content textarea { font-family: inherit; }
+
+/* Jump links: the page has many sections. */
+.settings-jump { position: sticky; top: -1.5rem; z-index: 5; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; gap: 0.35rem;
+  margin: -1.5rem -2rem 1.4rem; padding: 0.7rem 2rem; background: var(--c-bg, #1e1e1e); border-bottom: 1px solid var(--c-line, #2a2a2a); }
+.settings-jump a { font-size: 0.72rem; color: var(--c-muted, #888); text-decoration: none; border: 1px solid var(--c-line2, #333);
+  border-radius: 12px; padding: 0.12rem 0.6rem; white-space: nowrap; }
+.settings-jump a:hover { color: var(--c-accent, #4ec9b0); border-color: var(--c-accent, #4ec9b0); }
+
+/* Settings › Screens */
+.screens-table td { vertical-align: top; }
+.screens-table .scr-name { font-weight: 600; color: var(--c-text, #d4d4d4); }
+.screens-table .scr-desc { font-size: 0.74rem; color: var(--c-muted, #888); }
+.screens-table .scr-tag { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-faint, #666);
+  border: 1px solid var(--c-line2, #333); border-radius: 3px; padding: 0 0.3rem; margin-left: 0.35rem; font-weight: 500; }
+.screens-table .scr-group td { color: var(--c-faint, #666); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em;
+  padding-top: 0.9rem; border-top: none; }
+.screens-table tr.scr-group:hover td { background: none; }
+.scr-toggle { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.76rem; color: var(--c-text2, #ccc); cursor: pointer; white-space: nowrap; }
+.scr-toggle input { accent-color: var(--c-accent, #4ec9b0); width: 15px; height: 15px; cursor: pointer; }
+.scr-toggle.disabled { color: var(--c-faint, #666); cursor: not-allowed; }
+.scr-toggle.disabled input { cursor: not-allowed; }
+@media (max-width: 700px) {
+  .content { padding: 1.2rem 1rem; }
+  .settings-jump { margin: -1.2rem -1rem 1.2rem; padding: 0.6rem 1rem; top: -1.2rem; }
+}
 .hb-enabled  { background:var(--c-accenttint, #1a3a2e);color:var(--c-accent, #4ec9b0);font-size:0.62rem;padding:0.08rem 0.35rem;border-radius:3px;font-weight:600;display:inline-block; }
 .hb-disabled { background:var(--c-line, #2a2a2a);color:var(--c-muted2, #666);font-size:0.62rem;padding:0.08rem 0.35rem;border-radius:3px;font-weight:600;display:inline-block; }
 .task-trunc  { max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.78rem;color:var(--c-muted, #888); }
@@ -104,6 +138,7 @@ tr:hover td { background: var(--c-linefaint, #222); }
   <nav id="main-nav"></nav>
 
   <div class="content" id="mainContent" style="display:none">
+    <nav class="settings-jump" id="settingsJump" aria-label="Sections on this page"></nav>
 
     <!-- Notifications (all users) — Telegram per person, Phase 6b -->
     <div class="section" id="notifSection">
@@ -174,6 +209,25 @@ tr:hover td { background: var(--c-linefaint, #222); }
       </div>
     </div>
 
+    <!-- Screens (all users; the workspace column is for admins) -->
+    <div class="section" id="screens">
+      <h2>Screens</h2>
+      <p style="font-size:0.78rem;color:var(--c-muted, #888);margin:0.3rem 0 0.8rem">
+        Turn off screens your team does not use: they leave the menu, and a direct link shows a short note instead.
+        Nothing is deleted — turn a screen back on and it is all still there.
+        <b>Workspace</b> applies to everyone (admins change it); <b>For me</b> hides a screen just for you.
+      </p>
+      <div id="screensNote" style="font-size:0.74rem;color:var(--c-muted2, #777);margin-bottom:0.5rem"></div>
+      <table class="screens-table">
+        <thead><tr><th>Screen</th><th style="width:120px">Workspace</th><th style="width:100px">For me</th></tr></thead>
+        <tbody id="screensBody"><tr><td colspan="3" class="empty-note">Loading…</td></tr></tbody>
+      </table>
+      <div style="display:flex;gap:0.6rem;align-items:center;margin-top:0.7rem">
+        <button class="btn" id="screensResetBtn" style="display:none" onclick="resetScreens()">Back to the recommended set</button>
+        <span id="screensStatus" style="font-size:0.72rem;color:var(--c-accent, #4ec9b0)"></span>
+      </div>
+    </div>
+
     <!-- Outreach identity (all users) — what your mails are sent as -->
     <div class="section" id="identitySection">
       <h2>Your outreach identity</h2>
@@ -201,7 +255,7 @@ tr:hover td { background: var(--c-linefaint, #222); }
 
     <!-- Mac App Token (all users) -->
     <div class="section">
-      <h2>Your Account</h2>
+      <h2>Recorder app &amp; appearance</h2>
       <div style="max-width:480px">
         <div class="form-row" style="margin-bottom:0.25rem">
           <label>Mac App Token — paste into Buzzowl Recorder → Settings → Auth Token</label>
@@ -708,6 +762,7 @@ async function init() {
   document.getElementById('accountEmail').value = _meUser.email || '';
   loadNotifications();
   loadIdentity();
+  loadScreens();
   loadHeartbeats();
   if (_meUser.role === 'admin') {
     document.getElementById('adminSections').style.display = 'block';
@@ -721,7 +776,132 @@ async function init() {
     loadPlan();
     loadFederation();
   }
+  buildSettingsJump();
+  if (location.hash) {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target) setTimeout(() => target.scrollIntoView({ block: 'start' }), 50);
+  }
 }
+
+// ── Jump links ────────────────────────────────────────────────────────────
+function buildSettingsJump() {
+  const box = document.getElementById('settingsJump');
+  if (!box) return;
+  box.textContent = '';
+  let n = 0;
+  document.querySelectorAll('#mainContent .section').forEach(sec => {
+    const h = sec.querySelector('h2');
+    if (!h || sec.offsetParent === null) return;
+    if (!sec.id) sec.id = 'section-' + (++n);
+    const a = document.createElement('a');
+    a.href = '#' + sec.id;
+    a.textContent = h.textContent.trim();
+    a.addEventListener('click', (e) => { e.preventDefault(); sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); history.replaceState(null, '', '#' + sec.id); });
+    box.appendChild(a);
+  });
+}
+
+// ── Screens (Settings › Screens) ──────────────────────────────────────────
+let _screens = null;
+async function loadScreens() {
+  try {
+    const r = await fetch('/api/org/screens', { headers: H() });
+    if (!r.ok) throw new Error(r.status);
+    _screens = await r.json();
+    renderScreens();
+  } catch (e) {
+    document.getElementById('screensBody').innerHTML = '<tr><td colspan="3" class="empty-note">Could not load the screens.</td></tr>';
+  }
+}
+
+function renderScreens() {
+  const st = _screens;
+  const isAdmin = st.can_edit_workspace;
+  const ws = new Set(st.workspace_hidden), me = new Set(st.user_hidden);
+  const body = document.getElementById('screensBody');
+  body.textContent = '';
+  let group = null;
+  st.screens.forEach(sc => {
+    if (sc.admin_only && !isAdmin) return;
+    if (sc.group_label !== group) {
+      group = sc.group_label;
+      const gr = document.createElement('tr');
+      gr.className = 'scr-group';
+      gr.innerHTML = `<td colspan="3">${esc(group)}</td>`;
+      body.appendChild(gr);
+    }
+    const tr = document.createElement('tr');
+    const tags = (sc.admin_only ? '<span class="scr-tag">admins</span>' : '') +
+                 (st.defaults.includes(sc.key) ? '<span class="scr-tag" title="Off in a new workspace">off by default</span>' : '');
+    tr.innerHTML = `<td><div class="scr-name">${esc(sc.label)}${tags}</div><div class="scr-desc">${esc(sc.description)}</div></td><td></td><td></td>`;
+    const mk = (checked, disabled, title, onChange) => {
+      const lab = document.createElement('label');
+      lab.className = 'scr-toggle' + (disabled ? ' disabled' : '');
+      lab.title = title;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = checked; cb.disabled = disabled;
+      cb.setAttribute('aria-label', `${sc.label}: ${title}`);
+      if (onChange) cb.addEventListener('change', () => onChange(cb.checked));
+      lab.append(cb, document.createTextNode(checked ? 'On' : 'Off'));
+      cb.addEventListener('change', () => { lab.lastChild.textContent = cb.checked ? 'On' : 'Off'; });
+      return lab;
+    };
+    if (!sc.hideable) {
+      tr.children[1].innerHTML = '<span class="scr-desc">Always on</span>';
+      tr.children[2].innerHTML = '<span class="scr-desc">Always on</span>';
+    } else {
+      tr.children[1].appendChild(mk(!ws.has(sc.key), !isAdmin,
+        isAdmin ? 'Shown to everyone in the workspace' : 'Only an admin can change this',
+        on => saveWorkspaceScreen(sc.key, on)));
+      tr.children[2].appendChild(mk(!ws.has(sc.key) && !me.has(sc.key), ws.has(sc.key),
+        ws.has(sc.key) ? 'Turned off for the whole workspace' : 'Shown in your menu',
+        on => saveMyScreen(sc.key, on)));
+    }
+    body.appendChild(tr);
+  });
+  document.getElementById('screensResetBtn').style.display = isAdmin && st.workspace_customised ? '' : 'none';
+  document.getElementById('screensNote').textContent = st.workspace_customised
+    ? ''
+    : 'This workspace uses the recommended set: screens that repeat another one, or stay empty until other work is done, start off.';
+}
+
+async function putScreens(url, body) {
+  const status = document.getElementById('screensStatus');
+  status.style.color = 'var(--c-muted2, #777)';
+  status.textContent = 'Saving…';
+  try {
+    const r = await fetch(url, { method: 'PUT', headers: H(), body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || r.status);
+    _screens = d;
+    renderScreens();
+    window.navbarSetHiddenScreens?.(d.hidden, d.user_hidden);
+    status.style.color = 'var(--c-accent, #4ec9b0)';
+    status.textContent = 'Saved — the menu is updated.';
+  } catch (e) {
+    status.style.color = 'var(--c-red, #f14c4c)';
+    status.textContent = 'Could not save: ' + e.message;
+    renderScreens();
+  }
+  setTimeout(() => { status.textContent = ''; }, 4000);
+}
+
+function saveWorkspaceScreen(key, on) {
+  const hidden = new Set(_screens.workspace_hidden);
+  on ? hidden.delete(key) : hidden.add(key);
+  return putScreens('/api/org/screens', { hidden: [...hidden] });
+}
+
+function saveMyScreen(key, on) {
+  const hidden = new Set(_screens.user_hidden);
+  on ? hidden.delete(key) : hidden.add(key);
+  return putScreens('/api/org/screens/mine', { hidden: [...hidden] });
+}
+
+function resetScreens() {
+  return putScreens('/api/org/screens', { reset: true });
+}
+window.resetScreens = resetScreens;
 
 // ── Sign-in email (all users) ─────────────────────────────────────────────
 async function saveAccountEmail() {

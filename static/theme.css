@@ -62,75 +62,68 @@
    ═══════════════════════════════════════════════════════════════════════ */
 :root[data-theme="carbon"]{ --c-rail: 216px; }
 
-/* ── Left side-nav (replaces the crammed horizontal top bar) ── */
-:root[data-theme="carbon"] #main-nav{
+/* ── Left side-nav (replaces the crammed horizontal top bar) ──
+   Only while the bar is not compact: below 900px navbar.js sets .nav-compact
+   and both looks use the same top bar with a ☰ drawer. */
+:root[data-theme="carbon"] #main-nav:not(.nav-compact){
   position:fixed; top:0; left:0; bottom:0; width:var(--c-rail);
   flex-direction:column; align-items:stretch; gap:1px;
   padding:12px 0 14px; overflow-y:auto; z-index:60;
   border-right:1px solid var(--c-line,#333); border-bottom:none;
   background:var(--c-bg,#161616); min-height:0;
 }
-:root[data-theme="carbon"] #main-nav .nav-brand{
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-brand{
   padding:4px 18px 16px; font-size:1rem; letter-spacing:.005em; flex-shrink:0;
 }
-:root[data-theme="carbon"] #main-nav .nav-subtitle{
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-subtitle{
   padding:0 18px 10px; max-width:none; font-size:.72rem;
 }
-:root[data-theme="carbon"] #main-nav a.nav-link{
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) a.nav-link{
   display:block; width:100%; padding:8px 18px; font-size:.84rem;
-  border-bottom:none; border-left:2px solid transparent;
+  border-bottom:none; border-left:2px solid transparent; border-radius:0;
 }
-:root[data-theme="carbon"] #main-nav a.nav-link:hover{ background:var(--c-bg2,#1a1a1a); }
-:root[data-theme="carbon"] #main-nav a.nav-link.nav-active{
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) a.nav-link:hover{ background:var(--c-bg2,#1a1a1a); }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) a.nav-link.nav-active{
   border-bottom:none; border-left-color:var(--c-accent,#4ec9b0);
   background:var(--c-surface,#252526);
 }
 /* spacer pushes the actions + user block to the bottom of the rail */
-:root[data-theme="carbon"] #main-nav .nav-spacer{ flex:1 1 auto; min-height:12px; }
-:root[data-theme="carbon"] #main-nav .nav-action-btn{ margin:3px 14px; text-align:left; }
-:root[data-theme="carbon"] #main-nav #wk-fb-btn{ align-self:flex-start; margin-left:14px; }
-:root[data-theme="carbon"] #main-nav #wk-theme-btn{ margin:8px 14px 6px; border-radius:0; text-align:center; }
-:root[data-theme="carbon"] #main-nav .nav-user{ padding:6px 18px 0; }
-:root[data-theme="carbon"] #main-nav .nav-logout{ padding:2px 18px; text-align:left; }
-:root[data-theme="carbon"] #main-nav #navSettingsGear{ margin-left:14px; }
-/* The classic bar groups links and the user/logout cluster into wrappers so a
-   "⋯" overflow menu can park what does not fit. The rail has no horizontal
-   limit (it scrolls vertically), so dissolve both wrappers back into the
-   column with display:contents and keep the overflow button out of it. */
-:root[data-theme="carbon"] #main-nav .nav-links,
-:root[data-theme="carbon"] #main-nav .nav-tools{ display:contents; }
-:root[data-theme="carbon"] #main-nav .nav-more-wrap{ display:none !important; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-spacer{ flex:1 1 auto; min-height:12px; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-action-btn{ margin:3px 14px; text-align:left; }
+/* The classic bar groups links into wrappers (primary, "More" groups, the user
+   menu). The rail has room for all of them, so dissolve the wrappers into the
+   column: every screen is listed under its group title, and the account items
+   sit at the bottom. */
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-drawer,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-links,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-tools,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-actions,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-more-wrap,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-user-wrap{ display:contents; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-more-wrap.nav-screen-off{ display:none !important; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-more-btn,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-user-btn,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-burger{ display:none; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-more-menu,
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-user-menu{
+  display:flex; position:static; flex-direction:column; min-width:0;
+  background:none; border:none; box-shadow:none; padding:0; border-radius:0;
+}
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-group{ border:none; margin:0; padding:0; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-group-title{ padding:14px 18px 4px; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-user-menu{ margin-top:6px; border-top:1px solid var(--c-line,#333); padding-top:6px; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-user-menu .nav-menu-item{ padding:6px 18px; border-radius:0; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-user-menu .nav-menu-who{ padding:4px 18px; }
+:root[data-theme="carbon"] #main-nav:not(.nav-compact) .nav-user-menu .nav-menu-sep{ margin:4px 18px; }
 
 /* shift page content clear of the fixed rail — only where the rail exists
    (contact.html mounts its nav differently, so :has() spares it). */
-:root[data-theme="carbon"] .page:has(> #main-nav){ padding-left:var(--c-rail); }
+:root[data-theme="carbon"] .page:has(> #main-nav:not(.nav-compact)){ padding-left:var(--c-rail); }
 /* index.html / knowledge.html / agents.html mount #main-nav directly under
    <body> (no .page wrapper), so offset the body itself. The two selectors are
    mutually exclusive — a page's nav is under .page OR under body, never both —
    so there's no double offset. Fixed rail is viewport-anchored, unaffected. */
-:root[data-theme="carbon"] body:has(> #main-nav){ padding-left:var(--c-rail); }
-
-/* Mobile: below the rail breakpoint, fall back to the classic top bar so the
-   nav never eats a small screen. */
-@media (max-width:900px){
-  :root[data-theme="carbon"] #main-nav{
-    position:static; width:auto; flex-direction:row; align-items:center;
-    border-right:none; border-bottom:1px solid var(--c-line,#333);
-    overflow-x:auto; overflow-y:hidden; padding:0.5rem 1.2rem; gap:1rem;
-  }
-  :root[data-theme="carbon"] #main-nav .nav-brand{ padding:0; }
-  :root[data-theme="carbon"] #main-nav a.nav-link{
-    display:inline; width:auto; padding-bottom:2px; border-left:none;
-    border-bottom:2px solid transparent; white-space:nowrap;
-  }
-  :root[data-theme="carbon"] #main-nav a.nav-link.nav-active{
-    border-left:none; border-bottom-color:var(--c-accent,#4ec9b0); background:none;
-  }
-  :root[data-theme="carbon"] #main-nav .nav-action-btn{ margin:0; }
-  :root[data-theme="carbon"] #main-nav .nav-user{ padding:0; }
-  :root[data-theme="carbon"] .page:has(> #main-nav){ padding-left:0; }
-  :root[data-theme="carbon"] body:has(> #main-nav){ padding-left:0; }
-}
+:root[data-theme="carbon"] body:has(> #main-nav:not(.nav-compact)){ padding-left:var(--c-rail); }
 
 
 /* ═══ CARBON PER-PAGE RELAYOUT (merged from carbon-css/) ═══ */
