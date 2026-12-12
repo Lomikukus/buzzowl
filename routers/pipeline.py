@@ -2038,8 +2038,12 @@ def _diversify_signals(signals: list, per_client: int = 2, total: int = 6) -> li
 
 
 def _signal_url(s: dict) -> Optional[str]:
+    """The signal's http(s) source URL, or None. Agents write source_url; a
+    hostile page can talk one into "javascript:…", which must not become a link."""
     meta = s.get("metadata") or {}
-    return s.get("source_url") or (meta.get("source_url") if isinstance(meta, dict) else None) or None
+    url = s.get("source_url") or (meta.get("source_url") if isinstance(meta, dict) else None) or ""
+    url = str(url).strip()
+    return url if re.match(r"(?i)^https?://", url) else None
 
 
 def _render_digest_html(rep_name: str, client_names: list, top_actions: list,

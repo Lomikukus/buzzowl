@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { webSearch, fetchPage, fetchPageBrowser, fetchPageCamofox } from './search.js';
 import { linkedinJobRead, linkedinJobs, reachEnabled, renderReachResult, sameCompany } from './reach.js';
-import { isStubReport, ensureSourcesSection } from './sources.js';
+import { isStubReport, ensureSourcesSection, webUrl } from './sources.js';
 import { SiteMemory } from './sitememory.js';
 
 // AgentTool shape as defined by @earendil-works/pi-agent-core
@@ -257,7 +257,8 @@ export function buildTools(
           log('write_document_returned', { type: p.type, title: p.title }, msg);
           return { content: [{ type: 'text', text: msg }], details: {} };
         }
-        let sourceUrl = p.source_url ?? '';
+        // Stored as metadata.source_url and rendered as a link: web URLs only.
+        let sourceUrl = webUrl(p.source_url);
         if (!sourceUrl && !isFinalDoc && fetchedUrls.length) {
           sourceUrl = fetchedUrls[fetchedUrls.length - 1];
         }
