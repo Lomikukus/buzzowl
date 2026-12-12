@@ -14,7 +14,7 @@
         * { box-sizing: border-box; margin: 0; padding: 0; }
 
         body {
-            font-family:var(--c-font-mono, 'SF Mono', 'Cascadia Code', 'Fira Code', monospace);
+            font-family:var(--c-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
             background: var(--c-bg2, #1a1a1a);
             color: #e0e0e0;
             height: 100vh;
@@ -78,6 +78,14 @@
         /* ── Main layout ──────────────────────────────── */
         .main {
             display: flex; flex: 1; min-height: 0;
+        }
+        /* Phones: the dashboard rail stacks above the chat instead of
+           squeezing it into a sliver; the page scrolls as one. */
+        @media (max-width: 760px) {
+            body { height: auto; min-height: 100vh; overflow: auto; }
+            .main { flex-direction: column; }
+            .main > .left-panel { width: auto; max-height: 60vh; border-right: none; border-bottom: 1px solid var(--c-linefaint, #222); }
+            .main > .right-panel { min-height: 75vh; }
         }
 
         /* ── Left panel — Dashboard ───────────────────── */
@@ -296,12 +304,12 @@
         /* Model selector */
         .chat-controls { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
         .model-label { font-size: 0.65rem; color: var(--c-faint2, #444); text-transform: uppercase; letter-spacing: 0.06em; }
-        #modelSelect {
+        #backendSelect, #modelSelect {
             background: var(--c-ink, #111); border: 1px solid var(--c-line, #2a2a2a); border-radius: 4px;
             color: var(--c-muted2, #777); font-family: inherit; font-size: 0.72rem;
             padding: 0.2rem 0.5rem; cursor: pointer;
         }
-        #modelSelect:focus { outline: none; border-color: var(--c-blue, #569cd6); color: var(--c-text2, #ccc); }
+        #backendSelect:focus, #modelSelect:focus { outline: none; border-color: var(--c-blue, #569cd6); color: var(--c-text2, #ccc); }
         #modelSelect option { background: var(--c-bg2, #1a1a1a); }
 
         /* ── Signal panel ────────────────────────────── */
@@ -592,8 +600,8 @@
                 <div class="chat-controls">
                     <span class="model-label">Backend</span>
                     <select id="backendSelect">
-                        <option value="pi" selected>Pi agent (OpenRouter)</option>
-                        <option value="ollama">Ollama (local RAG)</option>
+                        <option value="pi" selected>Research agent (workspace model)</option>
+                        <option value="ollama">Local search only (Ollama)</option>
                     </select>
                     <span class="model-label" id="modelLabel">Model</span>
                     <select id="modelSelect">
@@ -1204,7 +1212,7 @@
 
         async function loadModels() {
             try {
-                const res = await fetch('/api/ollama');
+                const res = await fetch('/api/ollama', { headers: authHeaders() });
                 if (!res.ok) return;
                 const data = await res.json();
                 const models = data.models || [];
