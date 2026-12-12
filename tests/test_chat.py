@@ -243,6 +243,10 @@ class TestChatSessions:
     def test_session_rename(self, app_client):
         """PATCH /api/chat/sessions/1 renames a session and returns ok."""
         with patch(
+            "server.db_module.get_chat_session",
+            new_callable=AsyncMock,
+            return_value=FAKE_SESSION,
+        ), patch(
             "server.db_module.update_chat_session_title",
             new_callable=AsyncMock,
         ):
@@ -267,6 +271,10 @@ class TestChatSessions:
     def test_session_delete(self, app_client):
         """DELETE /api/chat/sessions/1 deletes a session and returns ok."""
         with patch(
+            "server.db_module.get_chat_session",
+            new_callable=AsyncMock,
+            return_value=FAKE_SESSION,
+        ), patch(
             "server.db_module.delete_chat_session",
             new_callable=AsyncMock,
         ):
@@ -291,6 +299,27 @@ class TestChatSessions:
             )
 
         assert resp.status_code == 404
+
+    def test_colleagues_session_is_not_reachable(self, app_client):
+        """A session another user of the same org started reads as 404 on
+        every route, and is neither renamed, deleted nor continued."""
+        colleague = {**FAKE_SESSION, "user_id": 2,
+                     "messages": [{"role": "user", "content": "private"}]}
+        with patch("server.db_module.get_chat_session", new_callable=AsyncMock,
+                   return_value=colleague), \
+             patch("server.db_module.update_chat_session_title", new_callable=AsyncMock) as rename, \
+             patch("server.db_module.delete_chat_session", new_callable=AsyncMock) as delete, \
+             patch("server.db_module.append_chat_turn", new_callable=AsyncMock) as append:
+            h = {"Authorization": "Bearer fake"}
+            assert app_client.get("/api/chat/sessions/1", headers=h).status_code == 404
+            assert app_client.patch("/api/chat/sessions/1", json={"title": "x"}, headers=h).status_code == 404
+            assert app_client.delete("/api/chat/sessions/1", headers=h).status_code == 404
+            resp = app_client.post("/api/chat", json={"message": "hi", "session_id": 1}, headers=h)
+            assert resp.status_code == 404
+            assert "private" not in resp.text
+        rename.assert_not_awaited()
+        delete.assert_not_awaited()
+        append.assert_not_awaited()
 
     def test_session_create_503_db_unavailable(self, app_client):
         """POST /api/chat/sessions returns 503 when DB is unavailable."""

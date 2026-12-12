@@ -868,11 +868,30 @@ async def chat_progress(chat_id: str, user: dict = Depends(current_user)):
 # Endpoint
 # ---------------------------------------------------------------------------
 
+async def _own_session(session_id: Optional[int], user: dict) -> Optional[dict]:
+    """The caller's own chat session, or None.
+
+    Conversations are private to the person who started them: the org filter
+    alone would let a colleague read, rename, delete or continue someone
+    else's chat by guessing its id.
+    """
+    if not session_id or not DB_AVAILABLE:
+        return None
+    session = await db_module.get_chat_session(session_id, user["org_id"])
+    if session and session.get("user_id") == user["id"]:
+        return session
+    return None
+
+
 @router.post("/api/chat")
 @_limit("20/minute")
 async def chat_endpoint(request: Request, body: ChatRequest, user: dict = Depends(current_user)):
     org_id = user["org_id"]
     org_name = user.get("org_name", "your organisation")
+
+    if body.session_id and DB_AVAILABLE and not await _own_session(body.session_id, user):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Session not found")
 
     if DB_AVAILABLE:
         db_module.log_prompt(org_id, user["id"], "chat", body.message, {
@@ -1112,7 +1131,7 @@ async def get_session(session_id: int, user: dict = Depends(current_user)):
     from fastapi import HTTPException
     if not DB_AVAILABLE:
         raise HTTPException(status_code=503, detail="DB unavailable")
-    session = await db_module.get_chat_session(session_id, user["org_id"])
+    session = await _own_session(session_id, user)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     return session
@@ -1126,6 +1145,8 @@ async def rename_session(session_id: int, body: dict, user: dict = Depends(curre
     title = body.get("title", "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="title required")
+    if not await _own_session(session_id, user):
+        raise HTTPException(status_code=404, detail="Session not found")
     await db_module.update_chat_session_title(session_id, user["org_id"], title)
     return {"ok": True}
 
@@ -1135,5 +1156,8 @@ async def delete_session(session_id: int, user: dict = Depends(current_user)):
     if not DB_AVAILABLE:
         from fastapi import HTTPException
         raise HTTPException(status_code=503, detail="DB unavailable")
+    if not await _own_session(session_id, user):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Session not found")
     await db_module.delete_chat_session(session_id, user["org_id"])
     return {"ok": True}
