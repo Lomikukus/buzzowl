@@ -182,3 +182,35 @@ async def test_pipeline_fetchers_refuse_internal_urls():
         assert await pipeline._fetch_page_raw("http://10.0.0.5/") == ("", "")
     client.get.assert_not_awaited()
     client.post.assert_not_awaited()            # the browser-service fallback is not a way round it
+
+
+# -- parser differentials ---------------------------------------------------
+# urllib.parse and urllib3 (what requests uses) disagree on where the host of
+# some URLs ends. The guard must judge the host the HTTP client will connect to.
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:8001\\@example.com/runs",            # requests → 127.0.0.1:8001
+    "http://169.254.169.254\\@example.com/latest/meta-data/",
+    "http://db:5432\\\\@example.com/",
+    "http://example.com\\@127.0.0.1/",
+    "http://exa mple.com@127.0.0.1/",
+    "http://127.0.0.1\x00@example.com/",
+])
+def test_urls_parsed_differently_by_the_http_client_are_blocked(url):
+    assert not netguard.is_public_url(url)
+    with pytest.raises(netguard.BlockedURLError):
+        netguard.check_public_url(url)
+
+
+def test_requests_get_never_connects_past_a_backslash_host():
+    with patch("requests.get") as get:
+        with pytest.raises(netguard.BlockedURLError):
+            netguard.safe_requests_get("http://127.0.0.1:8001\\@example.com/runs")
+    get.assert_not_called()
+
+
+def test_requests_get_refuses_redirect_to_a_backslash_host():
+    with patch("requests.get", side_effect=[_resp(302, "http://169.254.169.254\\@example.com/"), _resp(200)]) as get:
+        with pytest.raises(netguard.BlockedURLError):
+            netguard.safe_requests_get("https://example.com/start")
+    assert get.call_count == 1
