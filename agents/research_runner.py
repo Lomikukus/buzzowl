@@ -190,7 +190,7 @@ async def _dispatch(
         # Agent-loop orchestrator kept for future use but delegator is the primary path
         use_delegator = True
 
-        _rlog.info("runner", subject,
+        _rlog.info(org_id, "runner", subject,
             f"Orchestrate START — brain={effective_brain!r} model={effective_model!r} mode=delegator")
 
         if use_delegator:
@@ -215,7 +215,7 @@ async def _dispatch(
                     model_override=model_override,
                 )
             except Exception as orch_exc:
-                _rlog.warn("runner", subject,
+                _rlog.warn(org_id, "runner", subject,
                     f"Agent-loop orchestrator failed ({orch_exc}) — falling back to delegator",
                     detail=str(orch_exc))
                 logger.warning(
@@ -233,11 +233,11 @@ async def _dispatch(
                 )
 
         tasks_spawned = result.get("tasks_spawned", 0) if isinstance(result, dict) else "?"
-        _rlog.info("runner", subject,
+        _rlog.info(org_id, "runner", subject,
             f"Orchestrate DONE — tasks_spawned={tasks_spawned}",
             detail=str(result.get("raw_output", ""))[:300] if isinstance(result, dict) else None)
         if tasks_spawned == 0:
-            _rlog.warn("runner", subject,
+            _rlog.warn(org_id, "runner", subject,
                 "⚠️  Orchestrator spawned 0 tasks — aggregator will fire immediately with no findings")
         return result, []
 
@@ -472,11 +472,11 @@ async def _worker_loop(org_filter: Optional[int], worker_id: int) -> None:
                 asyncio.create_task(_emit_spawned(task, org_id))
 
             if should_aggregate and task["task_type"] != "aggregate":
-                _rlog.info("runner", task["subject"],
+                _rlog.info(org_id, "runner", task["subject"],
                     f"Queue drained after task #{task['id']} ({task['task_type']}) — checking if aggregator needed")
                 agg_already_queued = await _aggregate_in_flight(org_id, task["subject"])
                 if agg_already_queued:
-                    _rlog.info("runner", task["subject"], "Aggregator already in flight — skipping")
+                    _rlog.info(org_id, "runner", task["subject"], "Aggregator already in flight — skipping")
                     logger.debug(
                         "Subject %r: aggregate already in flight, skipping auto-trigger",
                         task["subject"],
@@ -486,7 +486,7 @@ async def _worker_loop(org_filter: Optional[int], worker_id: int) -> None:
                         "Subject %r task queue drained — enqueuing aggregator",
                         task["subject"],
                     )
-                    _rlog.info("runner", task["subject"],
+                    _rlog.info(org_id, "runner", task["subject"],
                         f"▶ Enqueuing aggregator (triggered by task #{task['id']} {task['task_type']})")
                     task_payload = task.get("payload") or {}
                     agg_payload: dict = {"triggered_by_task_id": task["id"]}

@@ -3,6 +3,10 @@ agents/research_log.py — In-memory ring buffer for research pipeline events.
 
 Stores the last MAX_ENTRIES structured log entries, queryable via
 GET /api/research/log. Also emits to the WebSocket feed.
+
+Every entry carries the org it belongs to; get_recent() returns only that
+org's entries (subjects are client names, so a shared view would leak them
+across workspaces).
 """
 
 import threading
@@ -20,8 +24,9 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%H:%M:%S")
 
 
-def push(level: str, component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
+def push(org_id: int, level: str, component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
     entry = {
+        "org_id": org_id,
         "ts": _now(),
         "level": level,           # info | warn | error | debug
         "component": component,   # delegator | orchestrator | worker | aggregator | runner
@@ -33,21 +38,21 @@ def push(level: str, component: str, subject: str, message: str, detail: Optiona
         _entries.append(entry)
 
 
-def get_recent(n: int = 100, subject: Optional[str] = None) -> list[dict]:
+def get_recent(org_id: int, n: int = 100, subject: Optional[str] = None) -> list[dict]:
     with _lock:
-        entries = list(_entries)
+        entries = [e for e in _entries if e.get("org_id") == org_id]
     if subject:
         entries = [e for e in entries if e["subject"].lower() == subject.lower()]
     return entries[-n:]
 
 
-def info(component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
-    push("info", component, subject, message, detail)
+def info(org_id: int, component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
+    push(org_id, "info", component, subject, message, detail)
 
 
-def warn(component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
-    push("warn", component, subject, message, detail)
+def warn(org_id: int, component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
+    push(org_id, "warn", component, subject, message, detail)
 
 
-def error(component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
-    push("error", component, subject, message, detail)
+def error(org_id: int, component: str, subject: str, message: str, detail: Optional[str] = None) -> None:
+    push(org_id, "error", component, subject, message, detail)

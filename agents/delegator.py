@@ -367,13 +367,13 @@ async def run_delegator_orchestrator(
 
     for round_num in range(1, MAX_ROUNDS + 1):
         logger.info("Delegator round %d/%d for %s", round_num, MAX_ROUNDS, subject)
-        _rlog.info("delegator", subject, f"Round {round_num}/{MAX_ROUNDS} — calling {effective_brain}/{effective_model} for search goals")
+        _rlog.info(org_id, "delegator", subject, f"Round {round_num}/{MAX_ROUNDS} — calling {effective_brain}/{effective_model} for search goals")
 
         # ── Budget check ──────────────────────────────────────────────────────
         searches_so_far = await _count_web_searches(org_id, subject)
         remaining_budget = max_tasks - searches_so_far
         if remaining_budget <= 0:
-            _rlog.info("delegator", subject,
+            _rlog.info(org_id, "delegator", subject,
                 f"Budget exhausted ({searches_so_far}/{max_tasks} searches used) — stopping")
             break
 
@@ -381,7 +381,7 @@ async def run_delegator_orchestrator(
         try:
             raw = await _call_brain(effective_model, user_msg, effective_brain)
         except Exception as exc:
-            _rlog.error("delegator", subject,
+            _rlog.error(org_id, "delegator", subject,
                 f"Brain call failed ({effective_brain}/{effective_model}): {exc}",
                 detail=str(exc))
             logger.error("Delegator: brain call failed: %s", exc)
@@ -391,7 +391,7 @@ async def run_delegator_orchestrator(
 
         round_goals = _parse_goals(raw)
         if not round_goals:
-            _rlog.warn("delegator", subject,
+            _rlog.warn(org_id, "delegator", subject,
                 f"Model returned 0 goals in round {round_num} — stopping early",
                 detail=raw[:300] if raw else "(empty response)")
             logger.info("Delegator: model returned [] — stopping after round %d", round_num - 1)
@@ -401,7 +401,7 @@ async def run_delegator_orchestrator(
         if len(round_goals) > remaining_budget:
             round_goals = round_goals[:remaining_budget]
 
-        _rlog.info("delegator", subject,
+        _rlog.info(org_id, "delegator", subject,
             f"Round {round_num}: {len(round_goals)} goals generated",
             detail=" | ".join(g["query"] for g in round_goals[:5]))
         logger.info("Delegator round %d: %d goals generated", round_num, len(round_goals))
@@ -415,10 +415,10 @@ async def run_delegator_orchestrator(
         )
 
         if not task_ids:
-            _rlog.warn("delegator", subject, f"Round {round_num}: 0 tasks spawned despite {len(round_goals)} goals")
+            _rlog.warn(org_id, "delegator", subject, f"Round {round_num}: 0 tasks spawned despite {len(round_goals)} goals")
             break
 
-        _rlog.info("delegator", subject, f"Round {round_num}: {len(task_ids)} worker tasks spawned — waiting...")
+        _rlog.info(org_id, "delegator", subject, f"Round {round_num}: {len(task_ids)} worker tasks spawned — waiting...")
 
         # 3. Wait for workers to finish ────────────────────────────────────────
         await _wait_for_tasks(org_id, subject, task_ids, timeout=900)
@@ -426,7 +426,7 @@ async def run_delegator_orchestrator(
         # 4. Collect new findings ──────────────────────────────────────────────
         new_findings = await _get_findings_since(org_id, subject, round_start)
         all_findings.extend(new_findings)
-        _rlog.info("delegator", subject, f"Round {round_num} complete — {len(new_findings)} new findings")
+        _rlog.info(org_id, "delegator", subject, f"Round {round_num} complete — {len(new_findings)} new findings")
         logger.info("Delegator round %d: %d new findings", round_num, len(new_findings))
 
         if round_num >= MAX_ROUNDS:

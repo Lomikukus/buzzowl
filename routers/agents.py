@@ -2250,5 +2250,5 @@ async def get_research_log(
     user: dict = Depends(current_user),
 ):
     from agents.research_log import get_recent
-    entries = get_recent(n=min(n, 500), subject=subject)
+    entries = get_recent(user["org_id"], n=min(max(n, 1), 500), subject=subject)
     return {"entries": entries, "count": len(entries)}
