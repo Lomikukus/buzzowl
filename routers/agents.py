@@ -616,19 +616,24 @@ async def list_agent_run_history(user: dict = Depends(current_user)):
 
 @router.get("/api/agents/service-runs")
 async def list_service_runs(user: dict = Depends(current_user)):
-    """Return recent Pi/Hermes agent_runs with full tool_calls for the dashboard."""
+    """Recent agent runs with their tool calls, each run once.
+
+    Used to require output.service_run_id, which hid every run the agent
+    service never acknowledged (failed to start, Python agent loop, imported)
+    and showed nothing at all on installs without the agent service."""
     if not DB_AVAILABLE or not db_module._pool:
         return {"runs": []}
     async with db_module._pool.acquire() as conn:
         rows = await conn.fetch(
-            """
-            SELECT id, agent_type, status, task, trigger_type,
-                   created_at, completed_at, error,
-                   tool_calls, output
-            FROM agent_runs
-            WHERE org_id = $1
-              AND output ? 'service_run_id'
-            ORDER BY created_at DESC
+            f"""
+            SELECT r.id, r.agent_type, r.status, r.task, r.trigger_type,
+                   r.created_at, r.completed_at, r.error,
+                   r.tool_calls, r.output
+            FROM agent_runs r
+            WHERE r.org_id = $1
+              AND r.agent_type <> 'autonomy_review'
+              AND {db_module._NOT_MIRROR_RUN}
+            ORDER BY r.created_at DESC
             LIMIT 20
             """,
             user["org_id"],
@@ -648,6 +653,42 @@ async def list_service_runs(user: dict = Depends(current_user)):
         d["completed_at"] = str(d["completed_at"]) if d.get("completed_at") else None
         runs.append(d)
     return {"runs": runs}
+
+
+_TIMELINE_WINDOWS = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}
+
+
+@router.get("/api/agents/timeline")
+async def agents_timeline(window: str = "7d", limit: int = 200, user: dict = Depends(current_user)):
+    """Lanes for the Agents timeline: every run of the caller's org started in
+    the window (or still running), once each, with its steps (tool calls,
+    queue tasks, documents written) and its parent / merge links."""
+    import agent_timeline
+    hours = _TIMELINE_WINDOWS.get(window)
+    if hours is None:
+        raise HTTPException(status_code=400, detail="window must be 24h, 7d or 30d")
+    now = datetime.now(timezone.utc)
+    if not DB_AVAILABLE:
+        return {"runs": [], "now": now.isoformat(), "window": window}
+    from datetime import timedelta
+    data = await db_module.list_timeline_runs(
+        user["org_id"], now - timedelta(hours=hours), limit=max(1, min(limit, 500)))
+    return {"runs": agent_timeline.assemble_timeline(data, now=now),
+            "now": now.isoformat(), "window": window}
+
+
+@router.get("/api/agents/timeline/{run_id}")
+async def agents_timeline_run(run_id: int, user: dict = Depends(current_user)):
+    """One lane with every step in full (arguments, results) for the detail panel."""
+    import agent_timeline
+    if not DB_AVAILABLE:
+        raise HTTPException(status_code=503, detail="DB unavailable")
+    now = datetime.now(timezone.utc)
+    data = await db_module.list_timeline_runs(user["org_id"], now, run_ids=[run_id])
+    lanes = [l for l in agent_timeline.assemble_timeline(data, now=now, full=True) if l["id"] == run_id]
+    if not lanes:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    return {"run": lanes[0], "now": now.isoformat()}
 
 
 # ---------------------------------------------------------------------------

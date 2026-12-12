@@ -3159,6 +3159,130 @@ async def list_agent_runs(org_id: int, limit: int = 20) -> list[dict]:
         return [dict(r) for r in rows]
 
 
+_TIMELINE_RUN_COLS = """r.id, r.agent_type, r.status, r.task, r.trigger_type, r.triggered_by,
+                         r.created_at, r.completed_at, r.error, r.tool_calls, r.output,
+                         r.subject, r.parent_run_id, r.merge_run_ids"""
+
+
+async def list_timeline_runs(
+    org_id: int,
+    since: datetime,
+    limit: int = 200,
+    run_ids: Optional[list] = None,
+    exclude_types: tuple = ("autonomy_review",),
+) -> dict:
+    """Raw material for the Agents timeline, all of it scoped to org_id.
+
+    runs     — each run once (the server's row; a run posted straight to the
+               agent service has only its own row), started since `since` or
+               still unfinished; or exactly `run_ids` when given.
+    mirrors  — the agent service's own rows for those runs (full tool calls at
+               the end of a run; documents point at them).
+    docs     — documents written by any of these rows, with the client each is
+               linked to.
+    tasks    — deep-research queue tasks handled by these runs.
+    clients  — the org's client names, to tell which client a run was about.
+    """
+    empty = {"runs": [], "mirrors": [], "docs": [], "tasks": [], "clients": []}
+    if not _pool:
+        return empty
+
+    def _decode(row) -> dict:
+        d = dict(row)
+        for field, default in (("tool_calls", []), ("output", {})):
+            v = d.get(field)
+            if isinstance(v, str):
+                try:
+                    v = json.loads(v)
+                except Exception:
+                    v = default
+            d[field] = v if v is not None else default
+        d["merge_run_ids"] = list(d.get("merge_run_ids") or [])
+        return d
+
+    async with _pool.acquire() as conn:
+        if run_ids:
+            rows = await conn.fetch(
+                f"""SELECT {_TIMELINE_RUN_COLS} FROM agent_runs r
+                    WHERE r.org_id = $1 AND r.id = ANY($2::bigint[])
+                    ORDER BY r.created_at DESC""",
+                org_id, [int(i) for i in run_ids],
+            )
+        else:
+            rows = await conn.fetch(
+                f"""SELECT {_TIMELINE_RUN_COLS} FROM agent_runs r
+                    WHERE r.org_id = $1
+                      AND (r.created_at >= $2 OR r.status IN ('pending', 'running', 'queued'))
+                      AND NOT (r.agent_type = ANY($4::text[]))
+                      AND {_NOT_MIRROR_RUN}
+                    ORDER BY r.created_at DESC
+                    LIMIT $3""",
+                org_id, since, max(1, min(int(limit), 1000)), list(exclude_types),
+            )
+        runs = [_decode(r) for r in rows]
+        if not runs:
+            return empty
+
+        svc_ids = []
+        for r in runs:
+            sid = (r["output"] or {}).get("service_run_id") if isinstance(r["output"], dict) else None
+            try:
+                if sid is not None and r["trigger_type"] != "external_service":
+                    svc_ids.append(int(sid))
+            except (TypeError, ValueError):
+                pass
+        mirrors = []
+        if svc_ids:
+            mrows = await conn.fetch(
+                f"""SELECT {_TIMELINE_RUN_COLS} FROM agent_runs r
+                    WHERE r.org_id = $1 AND r.trigger_type = 'external_service'
+                      AND r.id = ANY($2::bigint[])""",
+                org_id, svc_ids,
+            )
+            mirrors = [_decode(r) for r in mrows]
+
+        all_ids = [r["id"] for r in runs] + [m["id"] for m in mirrors]
+        drows = await conn.fetch(
+            """SELECT d.id, d.doc_id, d.type, d.title, d.agent_run_id, d.created_at,
+                      d.metadata->>'source_url' AS source_url, cl.name AS client_name
+               FROM documents d
+               LEFT JOIN LATERAL (
+                   SELECT c.name FROM document_links dl
+                   JOIN clients c ON c.id = dl.entity_id AND c.org_id = $1
+                   WHERE dl.document_id = d.id AND dl.entity_type = 'client'
+                   ORDER BY dl.entity_id LIMIT 1) cl ON TRUE
+               WHERE d.org_id = $1 AND d.agent_run_id = ANY($2::bigint[])
+               ORDER BY d.created_at ASC
+               LIMIT 5000""",
+            org_id, all_ids,
+        )
+        trows = await conn.fetch(
+            """SELECT id, task_type, status, payload, depth, parent_task_id,
+                      assigned_agent_run_id, created_at, completed_at
+               FROM research_tasks
+               WHERE org_id = $1 AND assigned_agent_run_id = ANY($2::bigint[])
+               ORDER BY id ASC
+               LIMIT 5000""",
+            org_id, [r["id"] for r in runs],
+        )
+        tasks = []
+        for t in trows:
+            d = dict(t)
+            if isinstance(d.get("payload"), str):
+                try:
+                    d["payload"] = json.loads(d["payload"])
+                except Exception:
+                    d["payload"] = {}
+            tasks.append(d)
+
+        crows = await conn.fetch(
+            "SELECT name FROM clients WHERE org_id = $1 ORDER BY name LIMIT 5000", org_id)
+        clients = [c["name"] for c in crows]
+
+    return {"runs": runs, "mirrors": mirrors, "docs": [dict(d) for d in drows],
+            "tasks": tasks, "clients": clients}
+
+
 # ---------------------------------------------------------------------------
 # Heartbeats
 # ---------------------------------------------------------------------------
