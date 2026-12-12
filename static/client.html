@@ -1369,7 +1369,7 @@ function lookupShare(q) {
         const isEmail = /.+@.+\..+/.test(q.trim());
         box.innerHTML = (d.users || []).map(u => `<div class="share-hit" onclick="sendShareInvite(${u.user_id}, null)">
                 <span style="flex:1"><b>${esc(u.display_name)}</b> <span style="color:var(--c-muted2,#666)">· ${esc(u.org_name)}</span></span><span class="share-btn">Invite</span></div>`).join('')
-            + (!d.users.length && isEmail ? `<div class="share-hit" onclick="sendShareInvite(null, ${JSON.stringify(q.trim())})"><span style="flex:1">Invite <b>${esc(q.trim())}</b> (they claim it after signing up)</span><span class="share-btn">Invite</span></div>` : '')
+            + (!d.users.length && isEmail ? `<div class="share-hit" onclick="sendShareInvite(null, ${esc(JSON.stringify(q.trim()))})"><span style="flex:1">Invite <b>${esc(q.trim())}</b> (they claim it after signing up)</span><span class="share-btn">Invite</span></div>` : '')
             + (!d.users.length && !isEmail ? '<div style="font-size:0.7rem;color:var(--c-muted2,#666)">No match — try their email address.</div>' : '');
     }, 250);
 }

@@ -305,6 +305,12 @@ auth:
 # `docker compose --profile federation up`, or any homeserver you trust);
 # partners pair by Matrix ID, admins compare device fingerprints, then research/
 # findings/signals/profile of shared clients sync end-to-end encrypted.
+# Sharing clients between orgs on this server. The invite lookup finds people in
+# other orgs by exact email only; true also matches name/username prefixes — only
+# for installs whose orgs are teams of one company, never for unrelated tenants.
+sharing:
+  directory_search: false
+
 federation:
   enabled: true
   homeserver_url: ""                # e.g. http://synapse:8008 (bundled profile) or https://matrix.example

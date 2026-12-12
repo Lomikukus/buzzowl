@@ -17,16 +17,20 @@ routers/sharing.py — shared clients between orgs (Phase 6a).
 """
 
 import logging
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
+import context
 import sharing
 from context import DB_AVAILABLE, db_module
 from routers.auth import current_user
 
 logger = logging.getLogger("wk.sharing")
 router = APIRouter()
+
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 def _require_db():
@@ -50,7 +54,14 @@ def _member_of(group_members: list[dict], org_id: int) -> Optional[dict]:
 @router.get("/api/sharing/lookup")
 async def lookup(q: str = "", user: dict = Depends(current_user)):
     _require_db()
-    if len((q or "").strip()) < 3:
+    q = (q or "").strip()
+    if len(q) < 3:
+        return {"users": []}
+    # Other orgs are other tenants: by default a person is found only by their
+    # exact email, so the lookup cannot list who works where. Installs whose
+    # orgs are one company's teams can turn name search back on.
+    if not ((context.config or {}).get("sharing") or {}).get("directory_search") \
+            and not _EMAIL_RE.fullmatch(q):
         return {"users": []}
     rows = await db_module.find_users_global(q, exclude_org_id=user["org_id"], limit=5)
     return {"users": [{"user_id": r["id"], "org_id": r["org_id"], "org_name": r["org_name"],
