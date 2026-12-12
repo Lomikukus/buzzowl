@@ -29,6 +29,7 @@ from pydantic import BaseModel
 import autonomy
 import context
 import llm
+import monitoring
 import netguard
 from context import (
     BASE_DIR,
@@ -128,6 +129,17 @@ _HB_NAMES: dict[str, str] = {
     "task_reminder": "Task Reminder (email)",
     "research_qa": "Research QA Reviewer",
     "news_feeds": "News Feeds (RSS/Atom ticker)",
+    "client_watch": "Client Watch",
+}
+
+# Heartbeat types that start no agent run — they keep running while the
+# autonomy kill switch is on (source_monitor then only fingerprints, it fires
+# no research). Every other type is skipped under the kill switch.
+_KILL_SWITCH_EXEMPT_HB = {
+    "weekly_digest", "stale_clients", "nba_queue", "rep_digest",
+    "task_reminder", "research_qa", "source_monitor",
+    # Feed ingestion fetches and stores headlines; it starts no agent run.
+    "news_feeds",
 }
 
 
@@ -1188,14 +1200,16 @@ _NEWS_SIGNAL_SCORING_HINT = (
 )
 
 
-async def _fire_news_research(org_id: int, client_name: str, *, autonomous: bool = False) -> Optional[int]:
+async def _fire_news_research(org_id: int, client_name: str, *, autonomous: bool = False,
+                              trigger_type: Optional[str] = None) -> Optional[int]:
     """Fire the news-OSINT Pi run for one client, awaited. Returns the agent_run id.
-    autonomous=True stamps trigger_type='autonomous' (agent-decided provenance)."""
+    autonomous=True stamps trigger_type='autonomous' (agent-decided provenance);
+    trigger_type overrides both (client watch jobs pass 'watch')."""
     from routers.agents import _fire_agent_service, _watch_agent_service_run
     client_task = _NEWS_OSINT_TASK.format(subject=client_name) + _NEWS_SIGNAL_SCORING_HINT
     child_run_id = await db_module.create_agent_run(
         org_id=org_id, agent_type="osint", task=client_task,
-        trigger_type=autonomy.TRIGGER if autonomous else "heartbeat",
+        trigger_type=trigger_type or (autonomy.TRIGGER if autonomous else "heartbeat"),
     )
     try:
         svc_url, svc_run_id = await _fire_agent_service(
@@ -1977,7 +1991,7 @@ async def _scan_client_jobs(org_id: int, client: dict, careers_url: str = "") ->
 async def _run_jobs_monitor(org_id: int) -> dict:
     """Scan focus clients' careers pages every run, plus a rotating few others
     (job postings change slowly). Writes positions + inferred-need findings."""
-    clients = await db_module.list_clients(org_id)
+    clients = [c for c in await db_module.list_clients(org_id) if not monitoring.is_paused(c)]
     focus = [c for c in clients if (c.get("metadata") or {}).get("is_focus")]
     focus_ids = {c["id"] for c in focus}
     # Least-recently-scanned non-focus clients first (jobs doc updated_at; missing = never).
@@ -2231,6 +2245,8 @@ async def _select_heartbeat_clients(org_id: int, agent_type: str) -> tuple[list[
       only those whose newest linked document is older than heartbeat_stale_days,
       oldest first — so nothing goes permanently unmonitored but a big client
       list can't burn the token budget.
+    - Watch level (monitoring.py): paused clients are never selected; high and
+      intense clients are in the focus tier.
     """
     stale_days = int(context.config.get("heartbeat_stale_days", 14))
     max_nonfocus = int(context.config.get("heartbeat_max_nonfocus_per_run", 3))
@@ -2245,7 +2261,9 @@ async def _select_heartbeat_clients(org_id: int, agent_type: str) -> tuple[list[
         skip_shared = set()
     if skip_shared:
         all_clients = [c for c in all_clients if c.get("id") not in skip_shared]
-    focus = [c for c in all_clients if (c.get("metadata") or {}).get("is_focus")]
+    all_clients = [c for c in all_clients if not monitoring.is_paused(c)]
+    focus = [c for c in all_clients
+             if (c.get("metadata") or {}).get("is_focus") or monitoring.is_boosted(c)]
 
     selected: list[dict] = []
     skipped_unchanged = 0
@@ -2356,6 +2374,101 @@ def _heartbeat_decision_ctx(client: dict, agent_type: str, task: str) -> "autono
     )
 
 
+async def _kill_switch_on(org_id: int) -> bool:
+    """Autonomy kill switch (orgs.settings.kill_switch). False when unreadable."""
+    try:
+        return bool((await autonomy.settings(org_id)).get("kill_switch"))
+    except Exception:
+        return False
+
+
+def _schedule_heartbeat(hb: dict) -> bool:
+    """(Re-)register one heartbeat row with APScheduler. Disabled rows are
+    removed. Returns True when a job is now scheduled."""
+    if not (context._scheduler and SCHEDULER_AVAILABLE):
+        return False
+    job_id = f"hb_{hb['id']}"
+    try:
+        context._scheduler.remove_job(job_id)
+    except Exception:
+        pass
+    parts = (hb.get("cron_expr") or "").split()
+    if not hb.get("enabled") or len(parts) != 5:
+        return False
+    minute, hour, day, month, dow = parts
+    context._scheduler.add_job(
+        _run_heartbeat_job, "cron", id=job_id,
+        args=[hb["id"], hb["org_id"], hb["agent_type"], hb["task"]],
+        minute=minute, hour=hour, day=day, month=month, day_of_week=dow,
+        misfire_grace_time=60, replace_existing=True,
+    )
+    return True
+
+
+def _unschedule_heartbeat(hb_id: int) -> None:
+    if context._scheduler and SCHEDULER_AVAILABLE:
+        try:
+            context._scheduler.remove_job(f"hb_{hb_id}")
+        except Exception:
+            pass
+
+
+async def _run_client_watch(org_id: int, hb_id: int) -> dict:
+    """One tick of a client's watch job (watch level high/intense, monitoring.py).
+
+    Fingerprints the client's watched pages + news search (no LLM), then starts
+    a news-OSINT run when a page changed or the level's refresh interval is due —
+    subject to the per-client cooldown and the org's daily cap. The kill switch
+    is checked by the caller (_run_heartbeat_job)."""
+    client = await db_module.get_client_by_watch_heartbeat(org_id, hb_id)
+    level = monitoring.watch_level(client) if client else None
+    if not client or level not in ("high", "intense"):
+        # The client was deleted or its level lowered elsewhere: the job removes itself.
+        await db_module.delete_heartbeat(hb_id, org_id)
+        _unschedule_heartbeat(hb_id)
+        if client:
+            await db_module.update_client_metadata(org_id, client["name"], {"watch_hb_id": None})
+        return {"status": "removed", "reason": "no client is watched by this job"}
+    try:
+        if client["id"] in await db_module.sharing_non_monitor_client_ids(org_id):
+            return {"status": "skipped", "reason": "another org monitors this shared client"}
+    except Exception:
+        pass
+
+    settings = await autonomy.settings(org_id)
+    cooldown = float(settings.get("cooldown_hours", 24) or 0)
+    meta = dict(client.get("metadata") or {})
+    summary = await _monitor_client(org_id, client, fire_research=False)
+    fire, reason = monitoring.watch_decision(meta, level, cooldown, summary["changed"])
+    now_iso = datetime.now(timezone.utc).isoformat()
+    result: dict = {"status": "checked", "client": client["name"], "level": level,
+                    "changed": summary["changed"], "fired": False, "run_id": None, "reason": reason}
+    if fire:
+        budget = await autonomy.check_budget(org_id)   # daily cap; cooldown handled above
+        if not budget.ok:
+            fire = False
+            result["reason"] = f"would refresh ({reason}) — but {budget.reason}"
+    if fire:
+        # stamp first so an overlapping tick sees the cooldown
+        await db_module.update_client_metadata(org_id, client["name"], {"last_watch_run_at": now_iso})
+        run_id = await _fire_news_research(org_id, client["name"], trigger_type=monitoring.WATCH_TRIGGER)
+        result.update(fired=run_id is not None, run_id=run_id)
+        if run_id is None:
+            result["reason"] = f"{reason} — but the agent service did not start the run"
+        if run_id is not None and summary["changed"]:
+            result["escalated"] = await _maybe_escalate_match(org_id, client["name"], run_id)
+    patch: dict = {"last_watch_check_at": now_iso, "last_watch_summary": {
+        "at": now_iso, "changed": summary["changed"][:6], "fired": result["fired"],
+        "run_id": result["run_id"], "reason": result["reason"][:300]}}
+    if result["fired"]:
+        patch.update(last_watch_news_at=now_iso, news_pending=False)
+    try:
+        await db_module.update_client_metadata(org_id, client["name"], patch)
+    except Exception as exc:
+        console.print(f"[yellow]client watch: could not save state for '{client['name']}': {exc}[/yellow]")
+    return result
+
+
 async def _run_heartbeat_job(hb_id: int, org_id: int, agent_type: str, task: str) -> None:
     """Execute one heartbeat job — called by APScheduler for each cron entry."""
     # Hosted: a suspended tenant (subscription lapsed) runs no scheduled work.
@@ -2367,6 +2480,20 @@ async def _run_heartbeat_job(hb_id: int, org_id: int, agent_type: str, task: str
     except Exception:
         pass
     if not DB_AVAILABLE:
+        return
+    kill_switch = await _kill_switch_on(org_id)
+    if kill_switch and agent_type not in _KILL_SWITCH_EXEMPT_HB:
+        console.print(f"[dim]heartbeat {agent_type} skipped — kill switch is on for org {org_id}[/dim]")
+        return
+    if agent_type == monitoring.WATCH_TYPE:
+        # Per-client watch job: no agent_runs row of its own (it can fire every
+        # 2 h) — the news run it may start is the visible record.
+        try:
+            result = await _run_client_watch(org_id, hb_id)
+            console.print(f"[dim]Client watch {hb_id}: {result}[/dim]")
+            await db_module.update_heartbeat_last_run(hb_id)
+        except Exception as exc:
+            console.print(f"[yellow]Client watch job {hb_id} failed: {exc}[/yellow]")
         return
     console.print(f"[dim]Heartbeat: {agent_type} — {task[:60]}[/dim]")
     try:
@@ -2494,7 +2621,8 @@ async def _run_heartbeat_job(hb_id: int, org_id: int, agent_type: str, task: str
             # synthesis is the most expensive job per client. Manual "Run Match"
             # remains available for any client.
             from routers.agents import _maybe_trigger_pain_point_research
-            clients = await db_module.list_focus_clients(org_id)
+            clients = [c for c in await db_module.list_focus_clients(org_id)
+                       if not monitoring.is_paused(c)]
             queued = 0
             for c in clients:
                 await _maybe_trigger_pain_point_research(org_id, c["name"])
@@ -2503,7 +2631,8 @@ async def _run_heartbeat_job(hb_id: int, org_id: int, agent_type: str, task: str
 
         elif agent_type == "focus_osint":
             from routers.agents import _fire_agent_service, _watch_agent_service_run
-            focus = await db_module.list_focus_clients(org_id)
+            focus = [c for c in await db_module.list_focus_clients(org_id)
+                     if not monitoring.is_paused(c)]
             news_gate = bool(context.config.get("news_change_detection", True))
             triggered = []
             for c in focus:
@@ -2548,8 +2677,10 @@ async def _run_heartbeat_job(hb_id: int, org_id: int, agent_type: str, task: str
             for c in clients:
                 if c.get("id") in skip_shared:
                     continue   # another org monitors this shared client
+                if monitoring.is_paused(c):
+                    continue   # watch level paused — no checks at all
                 try:
-                    summaries.append(await _monitor_client(org_id, c))
+                    summaries.append(await _monitor_client(org_id, c, fire_research=not kill_switch))
                 except Exception as exc:
                     console.print(f"[yellow]source monitor failed for '{c['name']}': {exc}[/yellow]")
 
@@ -2724,6 +2855,14 @@ async def _start_heartbeat_scheduler() -> None:
                     if hb_type not in existing_types:
                         await db_module.create_heartbeat(org_id, hb_type, cron_expr, hb_task)
                         console.print(f"  [green]{hb_type} heartbeat created for org {org_id} ({cron_expr})[/green]")
+                # Watched clients (high/intense) whose watch job row went missing get it back
+                try:
+                    from routers.monitoring import reconcile_watch_jobs
+                    restored = await reconcile_watch_jobs(org_id)
+                    if restored:
+                        console.print(f"  [green]{restored} client watch job(s) restored for org {org_id}[/green]")
+                except Exception as exc:
+                    console.print(f"  [yellow]Client watch reconcile failed for org {org_id}: {exc}[/yellow]")
         except Exception as exc:
             console.print(f"  [yellow]Could not seed late-addition heartbeats: {exc}[/yellow]")
         try:
@@ -2813,7 +2952,10 @@ async def _start_heartbeat_scheduler() -> None:
 @router.get("/api/heartbeats/types")
 async def list_heartbeat_types(user: dict = Depends(current_user)):
     """Return the valid agent_type values and their human-readable names."""
-    return {"types": [{"value": k, "label": v} for k, v in _HB_NAMES.items()]}
+    # client_watch rows belong to one client and are made from its monitoring
+    # level (PUT /api/clients/{id}/monitoring), not by hand.
+    return {"types": [{"value": k, "label": v} for k, v in _HB_NAMES.items()
+                      if k != monitoring.WATCH_TYPE]}
 
 
 @router.get("/api/heartbeats")
@@ -2822,6 +2964,15 @@ async def list_heartbeat_jobs(user: dict = Depends(current_user)):
     if not DB_AVAILABLE:
         return {"heartbeats": []}
     hbs = await db_module.list_all_heartbeats(user["org_id"])
+    watched: dict = {}
+    if any(hb["agent_type"] == monitoring.WATCH_TYPE for hb in hbs):
+        try:
+            for c in await db_module.list_watch_level_clients(user["org_id"]):
+                hb_ref = (c.get("metadata") or {}).get("watch_hb_id")
+                if hb_ref:
+                    watched[int(hb_ref)] = c
+        except Exception:
+            watched = {}
     result = []
     for hb in hbs:
         job_id = f"hb_{hb['id']}"
@@ -2829,14 +2980,22 @@ async def list_heartbeat_jobs(user: dict = Depends(current_user)):
         if context._scheduler:
             try:
                 job = context._scheduler.get_job(job_id)
-                if job and job.next_fire_time:
-                    next_fire = job.next_fire_time.isoformat()
+                # APScheduler 3.x names it next_run_time (next_fire_time never existed,
+                # so the Cron view showed no next run at all)
+                nrt = getattr(job, "next_run_time", None) if job else None
+                if nrt:
+                    next_fire = nrt.isoformat()
             except Exception:
                 pass
+        name = _HB_NAMES.get(hb["agent_type"], hb["agent_type"])
+        client = watched.get(hb["id"])
+        if client:
+            name = f"{name} — {client['name']} ({monitoring.watch_level(client)})"
         result.append({
             "id": hb["id"],
             "agent_type": hb["agent_type"],
-            "name": _HB_NAMES.get(hb["agent_type"], hb["agent_type"]),
+            "name": name,
+            "client_id": client["id"] if client else None,
             "cron_expr": hb["cron_expr"],
             "task": hb["task"],
             "enabled": hb["enabled"],

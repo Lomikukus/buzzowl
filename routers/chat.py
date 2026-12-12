@@ -8,6 +8,9 @@ RAG-based Q&A over the knowledge base. Context is built in layers:
   3. Tool-calling loop (max 5 rounds) — AI calls search_kb, get_client, search_clients,
      get_contact, search_contacts, get_recent_findings, or trigger_research mid-reasoning.
      Fallback: one-shot RAG if Ollama tool calling fails.
+  4. Control tools (routers/chat_control.py) — change monitoring, autonomy, clients, matches,
+     drafts — offered when the signed-in user is known; each runs with that user's
+     permissions. State-changing calls come back as `actions: [{tool, summary, ok}]`.
 """
 
 import asyncio
@@ -24,6 +27,7 @@ from pydantic import BaseModel
 import llm
 from context import DB_AVAILABLE, config, db_module
 from routers.auth import current_user
+from routers.chat_control import CONTROL_TOOLS, CONTROL_TOOL_NAMES, legacy_action, run_control_tool
 
 router = APIRouter()
 logger = logging.getLogger("whisper.chat")
@@ -655,6 +659,8 @@ async def _run_tool_loop(
     history: Optional[list[dict]] = None,
     max_rounds: int = 5,
     user_id: Optional[int] = None,
+    user: Optional[dict] = None,
+    actions: Optional[list] = None,
 ) -> tuple[Optional[str], list[dict]]:
     """
     Tool-calling loop. Calls the cloud brain with CHAT_TOOLS, executes returned tool calls,
@@ -662,7 +668,13 @@ async def _run_tool_loop(
     history: previous turns as [{"role":"user","content":"..."}, {"role":"assistant","content":"..."}, ...]
     Messages stay in llm.py's neutral format; tool_calls arrive normalised as
     {"id", "name", "arguments"(dict)} and tool results always carry tool_call_id.
+    user: the signed-in user — when given, the control tools are offered too and
+    run with that user's permissions. actions: list that state-changing tool
+    calls are appended to as {"tool", "summary", "ok"}.
     """
+    tools = CHAT_TOOLS + CONTROL_TOOLS if user else CHAT_TOOLS
+    if actions is None:
+        actions = []
     messages = [{"role": "system", "content": system}]
     if history:
         messages.extend(history)
@@ -670,7 +682,7 @@ async def _run_tool_loop(
     all_sources: list[dict] = []
 
     for round_num in range(max_rounds):
-        data = await llm.achat(list(messages), CHAT_TOOLS, org_id=org_id, surface="chat",
+        data = await llm.achat(list(messages), tools, org_id=org_id, surface="chat",
                                role="chat", model=model, timeout=120)
 
         tool_calls = data.get("tool_calls") or []
@@ -693,7 +705,17 @@ async def _run_tool_loop(
             args = tc.get("arguments") or {}
 
             logger.debug("chat tool call: %s %s", tool_name, args)
-            result_str, sources = await _run_tool(tool_name, args, org_id, user_id)
+            if tool_name in CONTROL_TOOL_NAMES:
+                if user and user.get("org_id") == org_id:
+                    result_str, action = await run_control_tool(tool_name, args, user)
+                else:
+                    result_str, action = "This tool is not available here.", None
+                sources = []
+            else:
+                result_str, sources = await _run_tool(tool_name, args, org_id, user_id)
+                action = legacy_action(tool_name, result_str)
+            if action:
+                actions.append(action)
             all_sources.extend(sources)
             messages.append({
                 "role": "tool",
@@ -900,7 +922,7 @@ async def chat_endpoint(request: Request, body: ChatRequest, user: dict = Depend
                 if len(body.message) > 60:
                     title += "…"
                 await db_module.update_chat_session_title(body.session_id, org_id, title)
-        return {"answer": answer, "sources": sources, "backend": "pi"}
+        return {"answer": answer, "sources": sources, "backend": "pi", "actions": []}
 
     model = body.model or config.get("pi_chat_model") or config.get("agent_service_model", "deepseek/deepseek-v4-flash")
 
@@ -963,7 +985,19 @@ async def chat_endpoint(request: Request, body: ChatRequest, user: dict = Depend
         "identify contacts/people/personas at a company; never just say the KB has none — start the search.\n"
         "6. When the user wants a reminder or follow-up ('remind me to…', 'follow up with X on <date>', 'add a task'), "
         "call create_task with a short title, the client_name if one applies, and a due_date in YYYY-MM-DD.\n"
-        "7. Be concise and actionable. Cite the document or source behind every claim.\n\n"
+        "7. Be concise and actionable. Cite the document or source behind every claim.\n"
+        "8. You can also CONTROL the app with tools: set_client_monitoring (paused/normal/high/intense — "
+        "'check X more often' = high, 'as often as possible' = intense, 'stop watching X' = paused), "
+        "add_watched_source / remove_watched_source (pages to watch for changes), list_monitoring, "
+        "pause_agents / resume_agents (kill switch), set_autonomy_level, run_match, create_client and "
+        "draft_outreach. Call the tool — do not just describe the change. The server checks the user's "
+        "permissions; if a tool says 'Not changed' or asks back, relay that honestly and never claim "
+        "the change happened.\n"
+        "9. When a tool reports several matching clients, ask the user which one they mean instead of guessing.\n"
+        "10. After a change, confirm in one or two sentences exactly what changed and what runs next "
+        "(e.g. the next check time the tool returned).\n"
+        "11. You can NEVER send, submit or approve outreach. draft_outreach only saves a draft that a "
+        "person must review, approve and send on the Outreach page — say so.\n\n"
         f"ROSTER (complete client and contact directory — no search needed for names):\n{roster_str}"
     )
     if spotlight_parts:
@@ -985,8 +1019,10 @@ async def chat_endpoint(request: Request, body: ChatRequest, user: dict = Depend
     # ── Layer 3: tool-calling loop ────────────────────────────────────────
     answer: Optional[str] = None
     sources: list[dict] = []
+    actions: list[dict] = []
     try:
-        answer, sources = await _run_tool_loop(system_prompt, body.message, org_id, model, history, user_id=user["id"])
+        answer, sources = await _run_tool_loop(system_prompt, body.message, org_id, model, history,
+                                               user_id=user["id"], user=user, actions=actions)
     except Exception as exc:
         logger.warning("tool loop failed (%s), falling back to one-shot RAG", exc)
         loop = asyncio.get_event_loop()
@@ -1035,7 +1071,9 @@ async def chat_endpoint(request: Request, body: ChatRequest, user: dict = Depend
                 title += "…"
             await db_module.update_chat_session_title(body.session_id, org_id, title)
 
-    return {"answer": answer, "sources": sources}
+    # actions: state-changing tool calls of this turn ({tool, summary, ok}) — optional,
+    # older clients ignore it.
+    return {"answer": answer, "sources": sources, "actions": actions}
 
 
 # ---------------------------------------------------------------------------

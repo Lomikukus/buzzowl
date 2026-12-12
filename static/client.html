@@ -285,10 +285,42 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
         <button id="coOwnBtn" onclick="coOwnClient()" title="Add this client to your own list (shared owner)"
                 style="display:none;width:100%;margin-top:0.4rem;background:none;border:1px dashed var(--c-accent, #4ec9b0);color:var(--c-accent, #4ec9b0);border-radius:5px;padding:0.35rem 0.5rem;font-size:0.78rem;cursor:pointer">+ Add to my clients</button>
       </div>
-      <div>
+      <!-- Monitoring: watch level (how often this client is checked) + watched pages.
+           Self-contained: markup, styles and the script block "Monitoring" below.
+           API: GET/PUT /api/clients/{id}/monitoring (levels: monitoring.py). -->
+      <div id="monitoringBox">
+        <style>
+          #monitoringBox .mon-levels { display:flex; gap:0; border:1px solid var(--c-line3, #3a3a3a); border-radius:5px; overflow:hidden; }
+          #monitoringBox .mon-levels button { flex:1; background:none; border:none; border-left:1px solid var(--c-line3, #3a3a3a); color:var(--c-muted, #888); font-size:0.7rem; padding:0.28rem 0.2rem; cursor:pointer; font-family:inherit; }
+          #monitoringBox .mon-levels button:first-child { border-left:none; }
+          #monitoringBox .mon-levels button:hover:not(:disabled) { color:var(--c-text, #d4d4d4); background:var(--c-surface, #252526); }
+          #monitoringBox .mon-levels button.active, #monitoringBox .mon-levels button.active:hover { background:var(--c-accenttint, #1a3a2e); color:var(--c-accent, #4ec9b0); font-weight:600; }
+          #monitoringBox .mon-levels button.active[data-level="paused"], #monitoringBox .mon-levels button.active[data-level="paused"]:hover { background:var(--c-surface, #252526); color:var(--c-warn, #d7ba7d); }
+          #monitoringBox .mon-levels button:disabled { cursor:not-allowed; opacity:0.45; }
+          #monitoringBox .mon-desc { font-size:0.68rem; color:var(--c-muted, #888); margin-top:0.35rem; line-height:1.35; }
+          #monitoringBox .mon-next { margin-top:0.4rem; font-size:0.7rem; color:var(--c-text3, #bbb); }
+          #monitoringBox .mon-next div { display:flex; justify-content:space-between; gap:0.5rem; padding:0.12rem 0; }
+          #monitoringBox .mon-next span:first-child { color:var(--c-muted, #888); white-space:nowrap; }
+          #monitoringBox .mon-next span:last-child { text-align:right; }
+          #monitoringBox .mon-warn { margin-top:0.3rem; font-size:0.67rem; color:var(--c-warn, #d7ba7d); }
+          #monitoringBox .mon-sub { display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center; justify-content:space-between; margin:0.6rem 0 0.2rem; font-size:0.66rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--c-muted2, #666); }
+          #monitoringBox .mon-sub > span, #monitoringBox .mon-sub button { white-space:nowrap; }
+        </style>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem">
-          <h3 style="margin-bottom:0">Monitored sources</h3>
-          <div style="display:flex;gap:0.35rem;align-items:center">
+          <h3 style="margin-bottom:0">Monitoring</h3>
+          <span id="monLevelBadge" style="font-size:0.66rem;color:var(--c-muted2, #666)"></span>
+        </div>
+        <div class="mon-levels" id="monLevels" role="radiogroup" aria-label="Monitoring level">
+          <button type="button" data-level="paused" onclick="setWatchLevel('paused')">Paused</button>
+          <button type="button" data-level="normal" onclick="setWatchLevel('normal')">Normal</button>
+          <button type="button" data-level="high" onclick="setWatchLevel('high')">High</button>
+          <button type="button" data-level="intense" onclick="setWatchLevel('intense')">Intense</button>
+        </div>
+        <div class="mon-desc" id="monDesc"></div>
+        <div class="mon-next" id="monNext"></div>
+        <div class="mon-sub">
+          <span>Watched pages</span>
+          <div style="display:flex;gap:0.35rem;align-items:center;text-transform:none;letter-spacing:0">
             <button onclick="discoverSources(this)" title="Find newsroom/press pages automatically (no AI cost)" style="background:none;border:1px solid var(--c-line3, #3a3a3a);color:var(--c-muted, #888);border-radius:4px;padding:0.15rem 0.4rem;font-size:0.68rem;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor='#4ec9b0';this.style.color='#4ec9b0'" onmouseout="this.style.borderColor='#3a3a3a';this.style.color='#888'">&#x1F50D; Discover</button>
             <button onclick="checkSources(this)" title="Check all monitored pages for changes now" style="background:none;border:1px solid var(--c-line3, #3a3a3a);color:var(--c-muted, #888);border-radius:4px;padding:0.15rem 0.4rem;font-size:0.68rem;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor='#4ec9b0';this.style.color='#4ec9b0'" onmouseout="this.style.borderColor='#3a3a3a';this.style.color='#888'">Check now</button>
           </div>
@@ -652,6 +684,7 @@ function renderProfile(client, meta) {
     document.getElementById('profileMeta').innerHTML = rows.join('');
     _sources = meta.monitored_sources || [];
     renderSources();
+    loadMonitoring();
     renderEvalTimer();
 }
 
@@ -744,17 +777,86 @@ function renderSources() {
     updateOverviewEmptyState();
 }
 
-async function saveSources() {
-    const r = await fetch(`/api/clients/${encodeURIComponent(clientName)}/sources`, {
-        method: 'PUT',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sources: _sources.map(s => ({ url: s.url, label: s.label })) }),
+// ---- Monitoring: watch level + watched pages (GET/PUT /api/clients/{id}/monitoring) ----
+let _mon = null;
+
+async function loadMonitoring() {
+    if (!_clientId) return;
+    try {
+        const r = await fetch(`/api/clients/${_clientId}/monitoring`, { headers: authHeaders(), cache: 'no-store' });
+        if (!r.ok) return;
+        _mon = await r.json();
+        _sources = _mon.sources || [];
+        renderMonitoring();
+        renderSources();
+    } catch (_) { /* monitoring panel is optional — the page works without it */ }
+}
+
+function monWhen(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (isNaN(d)) return '—';
+    const mins = Math.round((d - Date.now()) / 60000);
+    const rel = mins <= 0 ? 'due now' : mins < 60 ? `in ${mins} min`
+              : mins < 48 * 60 ? `in ${Math.round(mins / 60)} h` : `in ${Math.round(mins / 1440)} d`;
+    const abs = d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    return `${abs} · ${rel}`;
+}
+
+function renderMonitoring() {
+    if (!_mon) return;
+    const sch = _mon.schedule || {};
+    const canEdit = !!_mon.can_edit;
+    document.querySelectorAll('#monLevels button').forEach(b => {
+        const lv = (_mon.levels || []).find(l => l.value === b.dataset.level) || {};
+        const adminOnly = lv.admin_only && !_mon.is_admin;
+        b.classList.toggle('active', b.dataset.level === _mon.level);
+        b.setAttribute('aria-checked', b.dataset.level === _mon.level ? 'true' : 'false');
+        b.disabled = !canEdit || adminOnly;
+        b.title = (lv.description || '') + (adminOnly ? ' (admin only)' : '') +
+                  (!canEdit ? ' — only the client owner or an admin can change this' : '');
     });
-    if (r.ok) { _sources = (await r.json()).sources || []; renderSources(); }
-    else {
-        const err = await r.json().catch(() => ({}));
-        document.getElementById('sourcesStatus').textContent = err.detail || 'Save failed';
+    document.getElementById('monDesc').textContent = sch.description || '';
+    document.getElementById('monLevelBadge').textContent = sch.watch_job && sch.watch_job.cron_expr
+        ? `cron ${sch.watch_job.cron_expr}` : '';
+    const rows = [];
+    if (_mon.level !== 'paused') {
+        rows.push(`<div><span>Next page check</span><span title="${esc(sch.source_check_via || '')}">${esc(monWhen(sch.next_source_check))}</span></div>`);
+        rows.push(`<div><span>Next news refresh</span><span title="${esc(sch.news_refresh_via || '')}">${esc(monWhen(sch.next_news_refresh))}</span></div>`);
     }
+    const lw = _mon.last_watch;
+    if (lw && lw.at) {
+        rows.push(`<div><span>Last watch check</span><span title="${esc(lw.reason || '')}">${esc(fmtDate(lw.at))}${lw.fired ? ' · run started' : ''}</span></div>`);
+    }
+    let warn = '';
+    if (sch.blocked) warn += `<div class="mon-warn">${esc(sch.blocked)}</div>`;
+    // the watched-pages list below has its own empty state
+    (sch.notes || []).filter(n => !/^No watched pages/.test(n)).forEach(n => { warn += `<div class="mon-warn" style="color:var(--c-muted, #888)">${esc(n)}</div>`; });
+    document.getElementById('monNext').innerHTML = rows.join('') + warn;
+}
+
+async function putMonitoring(body) {
+    const statusEl = document.getElementById('sourcesStatus');
+    if (!_clientId) return false;
+    const r = await fetch(`/api/clients/${_clientId}/monitoring`, {
+        method: 'PUT', headers: authHeaders(), body: JSON.stringify(body),
+    });
+    if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        statusEl.textContent = err.detail || 'Save failed';
+        return false;
+    }
+    _mon = await r.json();
+    _sources = _mon.sources || [];
+    statusEl.textContent = (_mon.changes || []).join(' · ');
+    renderMonitoring();
+    renderSources();
+    return true;
+}
+
+function setWatchLevel(level) {
+    if (_mon && _mon.level === level) return;
+    putMonitoring({ level });
 }
 
 function addSource() {
@@ -762,15 +864,12 @@ function addSource() {
     const url = (input.value || '').trim();
     if (!url.startsWith('http')) { document.getElementById('sourcesStatus').textContent = 'Enter a full URL (https://…)'; return; }
     if (_sources.length >= 6) { document.getElementById('sourcesStatus').textContent = 'Maximum 6 sources per client'; return; }
-    _sources.push({ url });
-    input.value = '';
-    document.getElementById('sourcesStatus').textContent = '';
-    saveSources();
+    putMonitoring({ add_sources: [url] }).then(ok => { if (ok) input.value = ''; });
 }
 
 function removeSource(btn) {
-    _sources.splice(parseInt(btn.dataset.idx, 10), 1);
-    saveSources();
+    const s = _sources[parseInt(btn.dataset.idx, 10)];
+    if (s) putMonitoring({ remove_sources: [s.url] });
 }
 
 async function discoverSources(btn) {
@@ -783,6 +882,7 @@ async function discoverSources(btn) {
             _sources = (await r.json()).sources || [];
             renderSources();
             document.getElementById('sourcesStatus').textContent = _sources.length ? '' : 'Nothing found — add a URL manually';
+            loadMonitoring();
         }
     } finally { btn.disabled = false; btn.textContent = orig; }
 }
