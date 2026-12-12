@@ -60,7 +60,9 @@ def extract_title_from_summary(summary_text: str) -> str:
 router = APIRouter()
 
 # In-memory buffer for app-sourced transcript chunks, keyed by client session_id
-_transcript_buffers: dict[str, list[str]] = {}
+# Keyed by (org_id, client session id): the id is chosen by the app, so two
+# workspaces may send the same one — they must never share a buffer.
+_transcript_buffers: dict[tuple, list[str]] = {}
 
 _NEWS_OSINT_TASK = (
     "News and signal scan for {subject}: find the most recent developments from the last 60 days. "
@@ -3297,9 +3299,10 @@ async def ingest_transcript_chunk(body: _TranscriptChunk, request: Request):
     if not session_id:
         raise HTTPException(status_code=400, detail="session_id required")
 
+    buffer_key = (org_id, session_id)
     chunk = body.transcript_chunk.strip()
     if chunk:
-        _transcript_buffers.setdefault(session_id, []).append(chunk)
+        _transcript_buffers.setdefault(buffer_key, []).append(chunk)
         # Broadcast to any browser clients connected via /ws so live transcript updates
         dead: set = set()
         msg = json.dumps({"type": "live", "text": chunk, "start": 0, "end": 0})
@@ -3318,7 +3321,7 @@ async def ingest_transcript_chunk(body: _TranscriptChunk, request: Request):
         return {"ok": True}
 
     # Final chunk — flush buffer, write to disk, stage, trigger pipeline
-    chunks = _transcript_buffers.pop(session_id, [])
+    chunks = _transcript_buffers.pop(buffer_key, [])
     if not chunks:
         return {"ok": True, "session_id": session_id, "warning": "no chunks buffered"}
 
