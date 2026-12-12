@@ -42,6 +42,10 @@ const BLOCKED = [
   'http://server:8000/api/internal/clients',
   'http://camofox:9377/tabs',
   'http://searxng:8080/',
+  // parser differentials netguard.py blocks too: WHATWG URL reads a backslash
+  // as a path separator, so these land on the inner host and are refused there
+  'http://127.0.0.1:8001\\@example.com/runs',
+  'http://169.254.169.254\\@example.com/latest/meta-data/',
   // private ranges, link-local, metadata, CGNAT
   'http://10.0.0.5/',
   'http://172.16.4.4/',

@@ -24,6 +24,19 @@ export function citedUrls(text: string): string[] {
 
 export const hasSourcesSection = (content: string): boolean => HEADING.test(content);
 
+/** `url` when it is an absolute http(s) URL, else ''. Source URLs end up in
+ *  href attributes; a model can be talked into writing "javascript:…". */
+export function webUrl(url: string | undefined | null): string {
+  const s = String(url ?? '').trim();
+  if (!/^https?:\/\//i.test(s)) return '';
+  try {
+    const u = new globalThis.URL(s);     // URL below is this module's regex
+    return u.protocol === 'http:' || u.protocol === 'https:' ? s : '';
+  } catch {
+    return '';
+  }
+}
+
 export function ensureSourcesSection(content: string, sourceUrl = ''): string {
   if (hasSourcesSection(content)) return content;
   const urls = citedUrls(content);

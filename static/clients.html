@@ -192,6 +192,10 @@ function isTeamFocus(c) {
 function esc(s) {
   return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+// A string argument inside an inline handler (onclick="f(${jsArg(x)})"): a JS
+// literal, then HTML-escaped. esc() alone is not enough there — the browser
+// decodes &#39; back to a quote before the handler runs.
+function jsArg(s) { return esc(JSON.stringify(String(s ?? ''))); }
 
 // Industry values are stored snake_case — show them human-readably.
 function humanizeIndustry(s) {
@@ -322,11 +326,11 @@ function renderGrid(clients) {
                                   : 'Mark as my focus');
     return `
     <div style="position:relative">
-      <button onclick="event.preventDefault();toggleFocus(this,'${esc(c.name)}')"
+      <button onclick="event.preventDefault();toggleFocus(this,${jsArg(c.name)})"
               title="${starTitle}"
               class="card-icon-btn card-star"
               style="top:0.4rem;right:0.4rem;color:${starColor}">${isFocus ? '★' : '☆'}</button>
-      <button onclick="event.preventDefault();deleteClient('${esc(c.name)}')"
+      <button onclick="event.preventDefault();deleteClient(${jsArg(c.name)})"
               title="Delete client"
               class="card-icon-btn card-del"
               style="top:0.45rem;right:2.35rem">✕</button>
@@ -359,7 +363,7 @@ function ownerChip(c, meta) {
   const label = isMine(c)
     ? '<span class="card-stat" style="color:var(--c-accent, #4ec9b0);font-size:0.68rem" title="You own this client">👤 You</span>'
     : (owner ? `<span class="card-stat" style="font-size:0.68rem" title="Owned by ${esc(owner)}">👤 ${esc(owner)}</span>` : '');
-  const assign = `<button onclick="event.preventDefault();openAssign('${esc(c.name).replace(/'/g, "\\'")}')"
+  const assign = `<button onclick="event.preventDefault();openAssign(${jsArg(c.name)})"
       title="Assign / share this client" style="background:none;border:1px solid var(--c-line, #2a2a2a);color:var(--c-muted, #888);border-radius:3px;padding:0.05rem 0.4rem;font-size:0.64rem;cursor:pointer;margin-left:0.4rem">Assign</button>`;
   return `<span style="display:flex;align-items:center;gap:0.2rem">${label}${assign}</span>`;
 }
@@ -381,7 +385,7 @@ function openAssign(name) {
   document.getElementById('assignSelect').innerHTML = opts;
   document.getElementById('assignCoOwners').innerHTML = coOwners.length
     ? coOwners.map(id => `<span style="display:inline-flex;align-items:center;gap:0.3rem;background:var(--c-bg, #1e1e1e);border:1px solid var(--c-line2, #333);border-radius:10px;padding:0.1rem 0.5rem;font-size:0.72rem;color:var(--c-text2, #ccc);margin:0 0.3rem 0.3rem 0">${esc(memberName(id))}
-        <span onclick="assignAction('remove_co_owner', ${id})" style="cursor:pointer;color:var(--c-redhi, #f48771)">✕</span></span>`).join('')
+        <span onclick="assignAction('remove_co_owner', ${Number(id)})" style="cursor:pointer;color:var(--c-redhi, #f48771)">✕</span></span>`).join('')
     : '<span style="color:var(--c-faint, #555);font-size:0.74rem">No co-owners</span>';
   document.getElementById('assignOverlay').style.display = 'flex';
 }
@@ -396,9 +400,9 @@ async function assignAction(action, userId) {
     body: JSON.stringify({ action, user_id: uid }),
   });
   if (!r.ok) { showToast('Assignment failed'); return; }
-  showToast(action === 'set_primary' ? `Primary owner set to ${memberName(uid)}`
-          : action === 'add_co_owner' ? `Shared with ${memberName(uid)}`
-          : `Removed ${memberName(uid)}`);
+  showToast(action === 'set_primary' ? `Primary owner set to ${esc(memberName(uid))}`
+          : action === 'add_co_owner' ? `Shared with ${esc(memberName(uid))}`
+          : `Removed ${esc(memberName(uid))}`);
   closeAssign();
   await loadClients();          // refresh owner data from server
   openAssign(_assignClient.name); // reopen to show updated state
@@ -433,7 +437,7 @@ async function deleteClient(name) {
     method: 'DELETE', headers: authHeaders(),
   });
   if (!r.ok) { showToast('Delete failed'); return; }
-  showToast(`"${name}" deleted`);
+  showToast(`"${esc(name)}" deleted`);
   loadClients();
 }
 
@@ -657,9 +661,9 @@ async function submitNewClient() {
     body: JSON.stringify({ name, owner_id, co_owner_ids }),
   });
   const d = await r.json();
-  if (!r.ok) { showToast('Error: ' + (d.detail || 'failed')); return; }
+  if (!r.ok) { showToast('Error: ' + esc(d.detail || 'failed')); return; }
   closeNewClient();
-  showToast(`✓ "${name}" added — researching in the background (~a few min). Refresh to see the brief, product fit & open positions.`);
+  showToast(`✓ "${esc(name)}" added — researching in the background (~a few min). Refresh to see the brief, product fit & open positions.`);
   loadClients();
 }
 

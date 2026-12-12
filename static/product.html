@@ -1003,7 +1003,7 @@ function _renderSourcesList(list, clientName) {
   const clientUrl = `/client/${encodeURIComponent(clientName)}#findings`;
   const items = list.map(s => {
     const color = colors[s.type] || '#888';
-    const badge = `<span style="font-size:0.62rem;padding:0.1rem 0.35rem;border-radius:3px;background:${color}22;color:${color};font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${s.type.replace(/_/g,' ')}</span>`;
+    const badge = `<span style="font-size:0.62rem;padding:0.1rem 0.35rem;border-radius:3px;background:${color}22;color:${color};font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${_esc(String(s.type || '').replace(/_/g,' '))}</span>`;
     const title = `<a href="${clientUrl}" target="_blank" rel="noopener" style="color:var(--c-text2, #ccc);text-decoration:none;font-size:0.74rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${_esc(s.title)}</a>`;
     const ext = s.source_url ? ` <a href="${_esc(s.source_url)}" target="_blank" rel="noopener" title="Open source article" style="color:var(--c-blue, #569cd6);font-size:0.68rem;text-decoration:none;">↗</a>` : '';
     return `<div style="display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0;">${badge} ${title}${ext}</div>`;

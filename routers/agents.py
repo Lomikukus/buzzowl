@@ -10,6 +10,7 @@ Covers:
 """
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -1941,12 +1942,14 @@ async def trigger_research_no_auth(body: dict, request: Request) -> dict:
     auth_header = request.headers.get("authorization", "")
     token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
     svc_token = config.get("agent_service_token", "")
-    is_service = bool(svc_token) and token == svc_token
+    is_service = bool(svc_token) and hmac.compare_digest(token.encode(), str(svc_token).encode())
     caller: Optional[dict] = None
-    if not is_service and DB_AVAILABLE and db_module is not None and token:
-        caller = await db_module.get_user_by_token(token)
-    if not is_service and caller is None:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    if not is_service:
+        if not token:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        # The same checks as every other user write: valid session, workspace
+        # not suspended.
+        caller = await current_user(request, auth_header)
 
     subject      = (body.get("subject") or "").strip()
     subject_type = (body.get("subject_type") or "company").strip()

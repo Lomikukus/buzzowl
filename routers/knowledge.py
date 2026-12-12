@@ -146,6 +146,12 @@ async def download_document(doc_id: str, user: dict = Depends(current_user)):
 
 @router.patch("/api/documents/{doc_id}")
 async def patch_document(doc_id: str, body: dict, user: dict = Depends(current_user)):
+    # Outreach items change only through /api/outreach: its state machine keeps
+    # approval to the sender or an admin, and the send worker mails whatever
+    # says state=approved — a metadata merge here would skip both.
+    existing = await db_module.get_document(user["org_id"], doc_id)
+    if existing and existing.get("type") == "outreach":
+        raise HTTPException(status_code=409, detail="Outreach items are edited and approved in the Outreach queue")
     updated = await db_module.update_document(user["org_id"], doc_id, body)
     if not updated:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -1281,6 +1287,18 @@ async def _fetch_event_for_mail(event_link: str, event_name: str) -> str:
             raise ValueError("no tabId in Camofox response")
 
         await asyncio.sleep(3)  # allow JS to finish rendering
+
+        # The browser follows redirects itself: read nothing unless the tab
+        # ended up on a public address (same check as agent_service_ts).
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.post(
+                f"{camofox_url}/tabs/{tab_id}/evaluate",
+                json={"userId": "server", "expression": "location.href"},
+            )
+        landed = r.json() if r.status_code == 200 else {}
+        landed = str(landed.get("result") or landed.get("value") or "")
+        if not await netguard.ais_public_url(landed):
+            raise ValueError("Camofox landed on a non-public address")
 
         async with httpx.AsyncClient(timeout=20.0) as client:
             r = await client.get(

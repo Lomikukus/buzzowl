@@ -1055,8 +1055,8 @@ function openMultiMailModal() {
   document.getElementById('mmProductList').innerHTML = products.map(p => `
     <label style="display:flex;align-items:center;gap:0.35rem;background:var(--c-surface, #252526);border:1px solid var(--c-line, #2a2a2a);
                   border-radius:4px;padding:0.25rem 0.55rem;cursor:pointer;font-size:0.78rem;color:var(--c-text2, #ccc);">
-      <input type="checkbox" data-id="${p.id}" data-name="${(p.name||'').replace(/"/g,'&quot;')}"
-             style="accent-color:var(--c-accent, #4ec9b0);"> ${p.name}
+      <input type="checkbox" data-id="${p.id}" data-name="${_esc(p.name||'')}"
+             style="accent-color:var(--c-accent, #4ec9b0);"> ${_esc(p.name)}
     </label>`).join('');
   // current user (for my-clients / my-focus); fire-and-forget, refresh bar when it lands
   if (!_mmMe) { _api('GET', '/api/auth/me').then(async r => { if (r && r.ok) { const d = await r.json(); _mmMe = d.user || d; _renderMmClientFilterBar(); } }); }
@@ -1116,8 +1116,8 @@ function _renderMmClientList() {
   el.innerHTML = list.map(c => `
     <label style="display:flex;align-items:center;gap:0.35rem;background:var(--c-surface, #252526);border:1px solid var(--c-line, #2a2a2a);
                   border-radius:4px;padding:0.25rem 0.55rem;cursor:pointer;font-size:0.78rem;color:var(--c-text2, #ccc);">
-      <input type="checkbox" data-name="${(c.name||'').replace(/"/g,'&quot;')}" ${_mmSelected.has(c.name) ? 'checked' : ''}
-             onchange="_onMmClientToggle(this)" style="accent-color:var(--c-accent, #4ec9b0);"> ${c.name}
+      <input type="checkbox" data-name="${_esc(c.name||'')}" ${_mmSelected.has(c.name) ? 'checked' : ''}
+             onchange="_onMmClientToggle(this)" style="accent-color:var(--c-accent, #4ec9b0);"> ${_esc(c.name)}
     </label>`).join('');
   _updateMmSelCount();
 }
@@ -1171,15 +1171,15 @@ async function _mmAppendResultCards(results, evName, resultsEl) {
     return `
     <div class="mm-result-card" data-client="${_esc(r2.client_name)}" data-subject="${_esc(cardSubject)}" style="background:var(--c-bg, #1e1e1e);border:1px solid var(--c-line, #2a2a2a);border-radius:6px;padding:0.9rem 1rem;margin-bottom:0.6rem;">
       <div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:0.5rem;">
-        <span style="font-size:0.82rem;font-weight:600;color:var(--c-text, #d4d4d4);">${r2.client_name}</span>
-        ${r2.error ? `<span style="font-size:0.72rem;color:var(--c-redhi, #f48771);">${r2.error}</span>` : ''}
+        <span style="font-size:0.82rem;font-weight:600;color:var(--c-text, #d4d4d4);">${_esc(r2.client_name)}</span>
+        ${r2.error ? `<span style="font-size:0.72rem;color:var(--c-redhi, #f48771);">${_esc(r2.error)}</span>` : ''}
         ${r2.doc_id ? `<span style="font-size:0.68rem;color:var(--c-faint, #555);">doc #${r2.doc_id}</span>` : ''}
       </div>
       ${rEventName ? `<div style="font-size:0.72rem;color:var(--c-muted, #888);margin-bottom:0.35rem;"><span style="color:var(--c-faint, #555);text-transform:uppercase;letter-spacing:0.05em;font-size:0.66rem;">Betreff</span> &nbsp;${_esc('Einladung: ' + rEventName)}</div>` : ''}
       <textarea rows="8" style="width:100%;background:var(--c-surface, #252526);border:1px solid var(--c-line, #2a2a2a);color:var(--c-text3, #bbb);
                 border-radius:4px;padding:0.5rem 0.7rem;font-size:0.75rem;
                 font-family:var(--c-font-mono, 'Menlo','Consolas',monospace);resize:vertical;line-height:1.55;"
-      >${r2.error ? r2.error : _esc(r2.email || '')}</textarea>
+      >${r2.error ? _esc(r2.error) : _esc(r2.email || '')}</textarea>
       ${contactRowsHtml}
       ${r2.doc_id ? outreachRow(r2.doc_id) : ''}
       ${showSources ? `
@@ -1320,7 +1320,7 @@ function _renderSourcesList(list, clientName) {
   const clientUrl = `/client/${encodeURIComponent(clientName)}#findings`;
   const items = list.map(s => {
     const color = colors[s.type] || '#888';
-    const badge = `<span style="font-size:0.62rem;padding:0.1rem 0.35rem;border-radius:3px;background:${color}22;color:${color};font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${s.type.replace(/_/g,' ')}</span>`;
+    const badge = `<span style="font-size:0.62rem;padding:0.1rem 0.35rem;border-radius:3px;background:${color}22;color:${color};font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${_esc(String(s.type || '').replace(/_/g,' '))}</span>`;
     const title = `<a href="${clientUrl}" target="_blank" rel="noopener" style="color:var(--c-text2, #ccc);text-decoration:none;font-size:0.74rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${_esc(s.title)}</a>`;
     const ext = s.source_url ? ` <a href="${_esc(s.source_url)}" target="_blank" rel="noopener" title="Open source article" style="color:var(--c-blue, #569cd6);font-size:0.68rem;text-decoration:none;">↗</a>` : '';
     return `<div style="display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0;">${badge} ${title}${ext}</div>`;

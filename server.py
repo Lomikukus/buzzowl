@@ -73,15 +73,29 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        # 'unsafe-inline' stays for scripts and styles: every page has inline
+        # <script> blocks and on*= handlers. The rest is what the pages use:
+        # same-origin fetches plus their own WebSocket (named explicitly —
+        # older Safari does not count ws: as 'self'), https images (favicons),
+        # no plugins, no <base> rewriting, no framing, forms post home.
+        host = request.headers.get("host", "")
+        ws = f" ws://{host} wss://{host}" if _CSP_HOST_RE.fullmatch(host) else ""
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: https: http:; "
-            "connect-src 'self' wss: ws: *; "
-            "font-src 'self' data:"
+            "img-src 'self' data: blob: https:; "
+            f"connect-src 'self'{ws}; "
+            "font-src 'self' data:; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'none'; "
+            "form-action 'self'"
         )
         return response
+
+
+_CSP_HOST_RE = re.compile(r"[A-Za-z0-9.\-]+(:\d{1,5})?|\[[0-9A-Fa-f:.]+\](:\d{1,5})?")
 
 
 app.add_middleware(SecurityHeadersMiddleware)

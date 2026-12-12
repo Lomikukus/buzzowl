@@ -655,7 +655,7 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
       const d = await res.json();
       const txt = JSON.stringify(d, null, 2);
       const win = window.open('', '_blank', 'width=700,height=500');
-      win.document.write(`<pre style="background:var(--c-bg, #1e1e1e);color:var(--c-text, #d4d4d4);padding:1rem;font-family:var(--c-font-mono, monospace);font-size:12px">${txt}</pre>`);
+      win.document.write(`<pre style="background:var(--c-bg, #1e1e1e);color:var(--c-text, #d4d4d4);padding:1rem;font-family:var(--c-font-mono, monospace);font-size:12px">${escHtml(txt)}</pre>`);
     } catch (e) {
       alert('Debug fetch failed: ' + e.message);
     }
@@ -1025,9 +1025,9 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
     const clientUrl = `/client/${encodeURIComponent(clientName)}#findings`;
     const items = list.map(s => {
       const color = colors[s.type] || '#888';
-      const badge = `<span style="font-size:0.62rem;padding:0.1rem 0.35rem;border-radius:3px;background:${color}22;color:${color};font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${s.type.replace(/_/g,' ')}</span>`;
-      const title = `<a href="${clientUrl}" target="_blank" rel="noopener" style="color:var(--c-text2, #ccc);text-decoration:none;font-size:0.74rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${s.title}</a>`;
-      const ext = s.source_url ? ` <a href="${s.source_url}" target="_blank" rel="noopener" title="Open source article" style="color:var(--c-blue, #569cd6);font-size:0.68rem;text-decoration:none;">↗</a>` : '';
+      const badge = `<span style="font-size:0.62rem;padding:0.1rem 0.35rem;border-radius:3px;background:${color}22;color:${color};font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${escHtml(String(s.type || '').replace(/_/g,' '))}</span>`;
+      const title = `<a href="${clientUrl}" target="_blank" rel="noopener" style="color:var(--c-text2, #ccc);text-decoration:none;font-size:0.74rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${escHtml(s.title)}</a>`;
+      const ext = /^https?:\/\//i.test(s.source_url || '') ? ` <a href="${escHtml(s.source_url)}" target="_blank" rel="noopener" title="Open source article" style="color:var(--c-blue, #569cd6);font-size:0.68rem;text-decoration:none;">↗</a>` : '';
       return `<div style="display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0;">${badge} ${title}${ext}</div>`;
     }).join('');
     return `<div style="margin-top:0.6rem;padding-top:0.5rem;border-top:1px solid var(--c-line, #2a2a2a);"><div style="font-size:0.65rem;color:var(--c-muted2, #666);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.35rem;">Source Documents</div>${items}</div>`;
@@ -1112,7 +1112,7 @@ body { background: var(--c-bg, #1e1e1e); color: var(--c-text, #d4d4d4); font-fam
         let html = '';
         if (hasReasoning) {
           try { html += renderMarkdown(d.sources_reasoning); }
-          catch (_) { html += `<pre style="white-space:pre-wrap;font-size:0.74rem;color:var(--c-text2, #ccc);">${d.sources_reasoning}</pre>`; }
+          catch (_) { html += `<pre style="white-space:pre-wrap;font-size:0.74rem;color:var(--c-text2, #ccc);">${escHtml(d.sources_reasoning)}</pre>`; }
         }
         if (hasList) html += _renderSourcesList(d.sources_list, d.client_name);
         srContent.innerHTML = html;

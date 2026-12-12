@@ -287,8 +287,13 @@ async def login(request: Request, body: dict):
     if not org:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    user = next((u for u in await _login_candidates(org["id"], username)
+    candidates = await _login_candidates(org["id"], username)
+    user = next((u for u in candidates
                  if pwd_context.verify(password, u["password_hash"])), None)
+    if not candidates:
+        # Same bcrypt cost as a wrong password, so timing does not reveal
+        # which emails have an account.
+        pwd_context.verify(password, _dummy_hash())
     if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
@@ -309,6 +314,15 @@ async def login(request: Request, body: dict):
         },
         "org": {"id": org["id"], "name": org["name"], "slug": org["slug"]},
     }
+
+
+_DUMMY_HASH: list[str] = []
+
+
+def _dummy_hash() -> str:
+    if not _DUMMY_HASH:
+        _DUMMY_HASH.append(pwd_context.hash(secrets.token_urlsafe(16)))
+    return _DUMMY_HASH[0]
 
 
 @router.post("/logout")

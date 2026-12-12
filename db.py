@@ -4212,6 +4212,9 @@ async def find_users_global(query: str, exclude_org_id: Optional[int] = None, li
     if not _pool or not (query or "").strip():
         return []
     q = query.strip()
+    # The prefix is matched literally: an unescaped "%" or "_" from the caller
+    # would match every account of every other org.
+    prefix = q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     async with _pool.acquire() as conn:
         rows = await conn.fetch(
             """SELECT u.id, u.org_id, u.username, u.display_name,
@@ -4219,11 +4222,11 @@ async def find_users_global(query: str, exclude_org_id: Optional[int] = None, li
                       o.name AS org_name
                  FROM users u JOIN orgs o ON o.id = u.org_id
                 WHERE ($2::bigint IS NULL OR u.org_id <> $2)
-                  AND (lower(u.email) = lower($1) OR lower(u.username) LIKE lower($1) || '%'
-                       OR lower(u.display_name) LIKE lower($1) || '%')
+                  AND (lower(u.email) = lower($1) OR lower(u.username) LIKE $4 ESCAPE '\\'
+                       OR lower(u.display_name) LIKE $4 ESCAPE '\\')
                 ORDER BY (lower(u.email) = lower($1)) DESC, u.display_name
                 LIMIT $3""",
-            q, exclude_org_id, limit,
+            q, exclude_org_id, limit, prefix,
         )
         return [dict(r) for r in rows]
 

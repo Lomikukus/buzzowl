@@ -71,3 +71,15 @@ async def test_signup_status_reports_the_single_workspace(db):
     assert out["single_org_slug"] == "my-organization"
     db.list_orgs.return_value = [ORG_A, ORG_B]
     assert (await auth_router.signup_status())["single_org_slug"] is None
+
+
+async def test_unknown_user_still_costs_one_password_check(db, monkeypatch):
+    """No account for the email must not answer faster than a wrong password:
+    the hash check runs either way, so response time does not reveal accounts."""
+    calls = []
+    monkeypatch.setattr(auth_router.pwd_context, "verify", lambda p, h: calls.append(h) or False)
+    monkeypatch.setattr(auth_router, "_login_candidates", AsyncMock(return_value=[]))
+    with pytest.raises(HTTPException) as exc:
+        await auth_router.login(_Req(), {"username": "nobody@example.com", "password": "pw"})
+    assert exc.value.status_code == 401
+    assert len(calls) == 1

@@ -973,15 +973,15 @@ function renderQueue() {
 
         return `
             <div class="subject-group">
-                <div class="subj-header" onclick="toggleSubject('${subj.replace(/'/g, "\\'")}')">
+                <div class="subj-header" onclick="toggleSubject(${jsArg(subj)})">
                     <span class="sh-toggle">${collapsed ? '▶' : '▼'}</span>
                     <span class="sh-name">${esc(subj)}</span>
                     <span class="sh-counts">${cntStr}</span>
                     <span class="sh-actions" onclick="event.stopPropagation()">
                         <button class="btn warn"   style="padding:1px 4px;font-size:0.6rem"
-                            onclick="aggregateSubject('${subj.replace(/'/g, "\\'")}','${st}')">↗ agg</button>
+                            onclick="aggregateSubject(${jsArg(subj)},${jsArg(st)})">↗ agg</button>
                         <button class="btn danger" style="padding:1px 4px;font-size:0.6rem"
-                            onclick="cancelSubject('${subj.replace(/'/g, "\\'")}')">✕</button>
+                            onclick="cancelSubject(${jsArg(subj)})">✕</button>
                     </span>
                 </div>
                 ${rows}
@@ -1190,7 +1190,7 @@ function renderDetail(task) {
         </div>
         <div class="df">
             <div class="df-lbl">Subject</div>
-            <div class="df-val">${esc(task.subject)} <span style="color:var(--c-faint2, #444)">(${task.subject_type})</span></div>
+            <div class="df-val">${esc(task.subject)} <span style="color:var(--c-faint2, #444)">(${esc(task.subject_type)})</span></div>
         </div>
         <div class="df">
             <div class="df-lbl">Depth · Priority</div>
@@ -1326,6 +1326,9 @@ function esc(s) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
 }
+// A string argument inside an inline handler (onclick="f(${jsArg(x)})"): a JS
+// literal, then HTML-escaped — a bare quote or backslash cannot end it early.
+function jsArg(s) { return esc(JSON.stringify(String(s ?? ''))); }
 
 function fmtDate(dt) {
     if (!dt) return '—';
@@ -1425,7 +1428,7 @@ function renderRunsList(runs) {
         const sel = r.id === selectedRunId ? ' selected' : '';
         return `<div class="run-card${sel}" onclick="selectRun(${r.id})">
             <div class="run-card-head">
-                <span class="run-badge ${r.agent_type}">${r.agent_type}</span>
+                <span class="run-badge ${esc(r.agent_type)}">${esc(r.agent_type)}</span>
                 <span class="run-subject">${esc(subject)}</span>
                 <span class="run-status" style="color:${statusCol}">${r.status}</span>
                 <button onclick="event.stopPropagation();showRunDetail(${r.id})" style="margin-left:auto;background:none;border:1px solid #2a3a2a;color:var(--c-accent, #4ec9b0);border-radius:3px;padding:0.08rem 0.35rem;font-size:0.58rem;cursor:pointer;flex-shrink:0">detail</button>

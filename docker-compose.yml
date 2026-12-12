@@ -130,6 +130,7 @@ services:
       - HFTOKEN=${HFTOKEN:-}
       - TELEGRAMBOT=${TELEGRAMBOT:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
       # New name first; OPENROUTE is the legacy key still present in old .env files.
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-${OPENROUTE:-}}
       - EMBED_BACKEND=${EMBED_BACKEND:-openai}

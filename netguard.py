@@ -57,10 +57,31 @@ def _resolve_host(host: str) -> list[str]:
     return sorted({info[4][0] for info in infos})
 
 
+def _client_host(url: str) -> Optional[str]:
+    """The host requests (urllib3) will connect to, or None when it cannot tell.
+
+    urllib.parse and urllib3 split some URLs differently: urllib3 ends the
+    authority at a backslash, urllib.parse does not, so for
+    `http://127.0.0.1\\@example.com/` the first sees example.com and the second
+    connects to 127.0.0.1. The guard must judge the host the client uses.
+    """
+    try:
+        from urllib3.util import parse_url
+        host = parse_url(url).host
+    except Exception:
+        return None
+    return (host or "").lower().strip("[]").rstrip(".")
+
+
 def _blocked_reason(url: str, addresses: Optional[Iterable[str]] = None) -> Optional[str]:
     """Why `url` may not be fetched, or None when it is fine."""
+    url = (url or "").strip()
+    # Backslashes, whitespace and control characters are where URL parsers
+    # disagree about the host (see _client_host); no real link needs them raw.
+    if any(c == "\\" or c.isspace() or ord(c) < 0x20 or ord(c) == 0x7f for c in url):
+        return "URL contains characters HTTP clients read differently"
     try:
-        parts = urlsplit((url or "").strip())
+        parts = urlsplit(url)
     except ValueError:
         return "not a valid URL"
     if parts.scheme.lower() not in ("http", "https"):
@@ -68,6 +89,8 @@ def _blocked_reason(url: str, addresses: Optional[Iterable[str]] = None) -> Opti
     host = (parts.hostname or "").lower().rstrip(".")
     if not host:
         return "URL has no host"
+    if _client_host(url) != host:
+        return "URL host is ambiguous"
 
     try:
         literal = ipaddress.ip_address(host)

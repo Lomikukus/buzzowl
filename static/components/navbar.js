@@ -3,6 +3,29 @@
  * Usage: include this script, then call initNavbar({ active, actions, subtitle }).
  * Exposes window.navbarRefreshUser() so pages can refresh the user chip after login.
  */
+
+// Links built from stored data never run script. Source URLs, careers pages and
+// LinkedIn profiles come from agents that read untrusted web pages, and from
+// partner orgs; esc() keeps them inside the href but "javascript:…" stays a
+// working URL. Every page loads the navbar, so one capture-phase check covers
+// every <a> the pages render — including ones a future page forgets to vet.
+(function () {
+  if (window.__wkLinkGuard) return;
+  window.__wkLinkGuard = true;
+  const SCRIPT_SCHEMES = ['javascript:', 'vbscript:', 'data:'];
+  function refuse(e) {
+    const a = e.target && e.target.closest ? e.target.closest('a[href], area[href]') : null;
+    if (!a) return;
+    // a.protocol is the browser's own parse — whitespace, case and entity tricks are already resolved
+    if (SCRIPT_SCHEMES.includes(String(a.protocol || '').toLowerCase())) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }
+  document.addEventListener('click', refuse, true);
+  document.addEventListener('auxclick', refuse, true);
+})();
+
 (function () {
   // First-run setup (connect an AI model) rides along with the navbar so every
   // page gets it without its own script tag.
