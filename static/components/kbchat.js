@@ -294,6 +294,9 @@
       } catch (_) {}
     }
     function renderSessions(sessions) {
+      // a failed first turn leaves an empty session behind; list only the
+      // ones with messages (and the current one)
+      sessions = sessions.filter(s => s.id === sessionId || s.message_count == null || s.message_count > 0);
       if (!sessions.length) { sessionsEl.innerHTML = '<div class="kbc-empty">No conversations yet</div>'; return; }
       sessionsEl.innerHTML = sessions.map(s =>
         `<button type="button" class="kbc-srow${s.id === sessionId ? ' active' : ''}" data-id="${esc(s.id)}"${s.id === sessionId ? ' aria-current="true"' : ''}>
