@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+     xmlns:content="http://purl.org/rss/1.0/modules/content/"
+     xmlns:dc="http://purl.org/dc/elements/1.1/"
+     xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Wirtschaft Kompakt (Test)</title>
+    <link>https://news.example.com/wirtschaft</link>
+    <atom:link href="https://news.example.com/wirtschaft.rss" rel="self" type="application/rss+xml"/>
+    <description>Fictional business feed for tests</description>
+    <item>
+      <title>Northwind Logistics opens a planning hub in Hamburg</title>
+      <link>https://news.example.com/2026/12/northwind-hub?utm_source=rss&amp;utm_medium=feed&amp;id=42</link>
+      <guid isPermaLink="false">nw-hub-42</guid>
+      <pubDate>Fri, 11 Dec 2026 07:30:00 +0100</pubDate>
+      <dc:creator>Jana Beispiel</dc:creator>
+      <category>Logistik</category>
+      <description><![CDATA[<p>The freight forwarder <b>consolidates</b> dispatch for three regions.</p><script>alert(1)</script>]]></description>
+    </item>
+    <item>
+      <title>Solar market: installers brace for a slower 2027</title>
+      <link>https://news.example.com/2026/12/solar-market</link>
+      <pubDate>Thu, 10 Dec 2026 16:05:00 GMT</pubDate>
+      <description>Analysts expect &lt;em&gt;fewer&lt;/em&gt; residential installs; Solaris Energy declined to comment.</description>
+    </item>
+    <item>
+      <title>Kitchen appliance makers face new EU repair rules</title>
+      <link>https://news.example.com/2026/12/repair-rules#comments</link>
+      <pubDate>Thu, 10 Dec 2026 09:00:00 GMT</pubDate>
+      <content:encoded><![CDATA[<div>Brussels wants spare parts for ten years.</div>]]></content:encoded>
+    </item>
+    <item>
+      <title>Same story, tracking link</title>
+      <link>https://www.news.example.com/2026/12/northwind-hub/?id=42&amp;fbclid=abc</link>
+      <pubDate>Fri, 11 Dec 2026 07:31:00 +0100</pubDate>
+    </item>
+    <item>
+      <title>Dangerous link is dropped</title>
+      <link>javascript:alert(document.cookie)</link>
+      <pubDate>Fri, 11 Dec 2026 07:31:00 +0100</pubDate>
+    </item>
+    <item>
+      <title>An old story</title>
+      <link>https://news.example.com/2025/01/old-story</link>
+      <pubDate>Mon, 06 Jan 2025 09:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

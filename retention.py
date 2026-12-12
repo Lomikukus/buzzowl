@@ -15,7 +15,11 @@ after a few weeks:
 What this is NOT
 ----------------
 Knowledge is never pruned. `documents`, `clients`, `contacts`, `deals`,
-meetings, research — none of it is touched here, at any age. Only telemetry.
+meetings, research — none of it is touched here, at any age. Only telemetry —
+and one kind of cache: news-feed headlines (`documents.type = 'news_item'`,
+written by newsfeeds.py) are third-party items re-fetchable from their feed, so
+they go after `news_item_days` (default 45). A headline that became a signal is
+marked `keep` and stays; the signal itself is knowledge and is never pruned.
 
 Model
 -----
@@ -32,6 +36,7 @@ half-lives:
 
 prompt_log is a single stage (`prompt_log_days`, default 180 — the evaluation
 endpoints look back up to 365 days, so this window is deliberately generous).
+news_item rows are a single stage too (`news_item_days`).
 
 Everything is fail-safe: each step is independent, a failure is logged and the
 remaining steps still run, and the job never propagates an exception into
@@ -52,6 +57,7 @@ DEFAULTS = {
     "tool_call_payload_days": 14,  # stage 1: strip agent_runs.tool_calls payloads
     "agent_runs_days": 90,         # stage 2: delete the agent_runs row
     "prompt_log_days": 180,        # prompt_log rows (evaluation looks back <= 365d)
+    "news_item_days": 45,          # news-feed headlines (type='news_item'), unless escalated
     "batch_size": 2000,            # rows per statement; the job loops until done or capped
 }
 
@@ -73,7 +79,8 @@ def get_settings(config: dict) -> dict:
     out = dict(DEFAULTS)
     out["enabled"] = bool(raw.get("enabled", DEFAULTS["enabled"]))
     out["cron"] = str(raw.get("cron") or DEFAULTS["cron"])
-    for key in ("tool_call_payload_days", "agent_runs_days", "prompt_log_days", "batch_size"):
+    for key in ("tool_call_payload_days", "agent_runs_days", "prompt_log_days", "news_item_days",
+                "batch_size"):
         try:
             out[key] = int(raw.get(key, DEFAULTS[key]))
         except (TypeError, ValueError):
@@ -103,7 +110,8 @@ async def run_retention() -> dict:
         return {"skipped": "disabled"}
 
     batch = settings["batch_size"]
-    stats: dict = {"tool_calls_compacted": 0, "agent_runs_deleted": 0, "prompt_log_deleted": 0}
+    stats: dict = {"tool_calls_compacted": 0, "agent_runs_deleted": 0, "prompt_log_deleted": 0,
+                   "news_items_deleted": 0}
     errors: list[str] = []
 
     # (label, days, coroutine factory). Deleting the oldest runs first means the
@@ -115,6 +123,8 @@ async def run_retention() -> dict:
          lambda c: db.compact_agent_run_tool_calls(c, batch, MAX_BATCHES)),
         ("prompt_log_deleted", settings["prompt_log_days"],
          lambda c: db.delete_prompt_log_before(c, max(batch, 5000), MAX_BATCHES)),
+        ("news_items_deleted", settings["news_item_days"],
+         lambda c: db.delete_news_items_before(c, batch, MAX_BATCHES)),
     ]
 
     for label, days, call in steps:
@@ -132,10 +142,11 @@ async def run_retention() -> dict:
         stats["errors"] = errors
     total = sum(v for v in stats.values() if isinstance(v, int))
     line = ("retention: %d agent_runs deleted (>%dd), %d tool_call payloads stripped (>%dd), "
-            "%d prompt_log rows deleted (>%dd)")
+            "%d prompt_log rows deleted (>%dd), %d news items deleted (>%dd)")
     args = (stats["agent_runs_deleted"], settings["agent_runs_days"],
             stats["tool_calls_compacted"], settings["tool_call_payload_days"],
-            stats["prompt_log_deleted"], settings["prompt_log_days"])
+            stats["prompt_log_deleted"], settings["prompt_log_days"],
+            stats["news_items_deleted"], settings["news_item_days"])
     if total or errors:
         logger.info(line, *args)
     else:

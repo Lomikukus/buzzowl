@@ -212,6 +212,7 @@ def _mock_db():
     db.delete_agent_runs_before = AsyncMock(return_value=3)
     db.compact_agent_run_tool_calls = AsyncMock(return_value=5)
     db.delete_prompt_log_before = AsyncMock(return_value=7)
+    db.delete_news_items_before = AsyncMock(return_value=2)
     return db
 
 
@@ -246,13 +247,15 @@ class TestRunRetention:
         before = datetime.now(timezone.utc)
         with p:
             stats = await retention.run_retention()
-        assert stats == {"tool_calls_compacted": 5, "agent_runs_deleted": 3, "prompt_log_deleted": 7}
+        assert stats == {"tool_calls_compacted": 5, "agent_runs_deleted": 3, "prompt_log_deleted": 7,
+                         "news_items_deleted": 2}
 
         cut_runs = db.delete_agent_runs_before.await_args.args[0]
         cut_payload = db.compact_agent_run_tool_calls.await_args.args[0]
         cut_prompts = db.delete_prompt_log_before.await_args.args[0]
+        cut_news = db.delete_news_items_before.await_args.args[0]
         # each cutoff is "now minus its window", within a second of the call
-        for cutoff, days in ((cut_runs, 90), (cut_payload, 14), (cut_prompts, 180)):
+        for cutoff, days in ((cut_runs, 90), (cut_payload, 14), (cut_prompts, 180), (cut_news, 45)):
             assert abs((before - timedelta(days=days) - cutoff).total_seconds()) < 5
         # the payload strip must reach back LESS far than the row delete
         assert cut_payload > cut_runs
@@ -303,12 +306,12 @@ class TestRunRetention:
     async def test_every_step_failing_still_returns_instead_of_raising(self):
         db = _mock_db()
         for name in ("delete_agent_runs_before", "compact_agent_run_tool_calls",
-                     "delete_prompt_log_before"):
+                     "delete_prompt_log_before", "delete_news_items_before"):
             setattr(db, name, AsyncMock(side_effect=OSError("db gone")))
         p, _ = _patch_context({}, db)
         with p:
             stats = await retention.run_retention()
-        assert len(stats["errors"]) == 3
+        assert len(stats["errors"]) == 4
         assert stats["agent_runs_deleted"] == 0
 
     @pytest.mark.asyncio
@@ -322,12 +325,13 @@ class TestRunRetention:
         assert "3 agent_runs deleted" in infos[0].getMessage()
         assert "5 tool_call payloads stripped" in infos[0].getMessage()
         assert "7 prompt_log rows deleted" in infos[0].getMessage()
+        assert "2 news items deleted" in infos[0].getMessage()
 
     @pytest.mark.asyncio
     async def test_quiet_when_nothing_to_prune(self, caplog):
         db = _mock_db()
         for name in ("delete_agent_runs_before", "compact_agent_run_tool_calls",
-                     "delete_prompt_log_before"):
+                     "delete_prompt_log_before", "delete_news_items_before"):
             setattr(db, name, AsyncMock(return_value=0))
         p, _ = _patch_context({}, db)
         with p, caplog.at_level(logging.DEBUG, logger="wk.retention"):

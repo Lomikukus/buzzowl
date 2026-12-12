@@ -2502,6 +2502,251 @@ async def save_market_config(org_id: int, config: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# News feed items (newsfeeds.py) — documents.type = 'news_item'
+# ---------------------------------------------------------------------------
+# Feed headlines are stored as documents with their attributes in metadata and
+# linked to the clients they mention through document_links. Every query here
+# carries org_id; a client link is only written for a client of the same org.
+
+_NEWS_CLIENTS_SQL = """
+    (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) ORDER BY c.name), '[]'::jsonb)
+       FROM document_links dl
+       JOIN clients c ON c.id = dl.entity_id AND c.org_id = d.org_id
+      WHERE dl.document_id = d.id AND dl.entity_type = 'client')
+"""
+
+
+async def news_lookup(org_id: int, doc_ids: list[str], title_keys: list[str],
+                      since: datetime) -> dict:
+    """Existing news items of this org by doc_id, or by headline key (recent only)."""
+    out: dict = {"by_doc_id": {}, "by_title_key": {}}
+    if not _pool or (not doc_ids and not title_keys):
+        return out
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT d.id, d.doc_id, d.metadata->>'title_key' AS title_key,
+                   ARRAY(SELECT dl.entity_id FROM document_links dl
+                          WHERE dl.document_id = d.id AND dl.entity_type = 'client') AS client_ids
+              FROM documents d
+             WHERE d.org_id = $1 AND d.type = 'news_item'
+               AND (d.doc_id = ANY($2::text[])
+                    OR (d.metadata->>'title_key' = ANY($3::text[]) AND d.created_at >= $4))
+            """,
+            org_id, list(doc_ids), [k for k in title_keys if k], since,
+        )
+    for r in rows:
+        entry = {"id": r["id"], "doc_id": r["doc_id"], "client_ids": list(r["client_ids"] or [])}
+        out["by_doc_id"][r["doc_id"]] = entry
+        if r["title_key"]:
+            out["by_title_key"].setdefault(r["title_key"], entry)
+    return out
+
+
+async def news_insert(org_id: int, doc_id: str, title: str, content: str, metadata: dict,
+                      client_ids: list[int]) -> Optional[int]:
+    """Insert one news item and its client links. None when the doc_id exists."""
+    if not _pool:
+        return None
+    title = (title or "").replace("\x00", "")
+    content = (content or "").replace("\x00", "")
+    metadata = _sanitize_for_pg(metadata)
+    async with _pool.acquire() as conn:
+        async with conn.transaction():
+            new_id = await conn.fetchval(
+                """
+                INSERT INTO documents (org_id, doc_id, type, title, content, metadata, source, visibility)
+                VALUES ($1, $2, 'news_item', $3, $4, $5, 'feed', 'shared')
+                ON CONFLICT (org_id, doc_id) DO NOTHING
+                RETURNING id
+                """,
+                org_id, doc_id, title, content, metadata,
+            )
+            if new_id and client_ids:
+                await conn.execute(
+                    """
+                    INSERT INTO document_links (document_id, entity_type, entity_id)
+                    SELECT $1, 'client', c.id FROM clients c
+                     WHERE c.org_id = $2 AND c.id = ANY($3::bigint[])
+                    ON CONFLICT DO NOTHING
+                    """,
+                    new_id, org_id, list(client_ids),
+                )
+    return new_id
+
+
+async def news_add_clients(org_id: int, document_id: int, client_ids: list[int],
+                           matches: list[dict]) -> int:
+    """Link an existing news item to more clients (same org only). Returns links added."""
+    if not _pool or not client_ids:
+        return 0
+    async with _pool.acquire() as conn:
+        async with conn.transaction():
+            added = await conn.fetchval(
+                """
+                WITH doc AS (
+                    SELECT id FROM documents WHERE org_id = $1 AND id = $2 AND type = 'news_item'
+                ), ins AS (
+                    INSERT INTO document_links (document_id, entity_type, entity_id)
+                    SELECT doc.id, 'client', c.id FROM doc, clients c
+                     WHERE c.org_id = $1 AND c.id = ANY($3::bigint[])
+                    ON CONFLICT DO NOTHING
+                    RETURNING 1
+                )
+                SELECT count(*) FROM ins
+                """,
+                org_id, document_id, list(client_ids),
+            )
+            if added:
+                await conn.execute(
+                    f"""
+                    UPDATE documents d SET metadata = d.metadata || jsonb_build_object(
+                        'client_ids', (SELECT COALESCE(jsonb_agg(x->'id'), '[]'::jsonb)
+                                         FROM jsonb_array_elements({_NEWS_CLIENTS_SQL}) x),
+                        'client_names', (SELECT COALESCE(jsonb_agg(x->'name'), '[]'::jsonb)
+                                           FROM jsonb_array_elements({_NEWS_CLIENTS_SQL}) x),
+                        'matches', COALESCE(d.metadata->'matches', '[]'::jsonb) || $3::jsonb,
+                        'scope', 'client')
+                     WHERE d.org_id = $1 AND d.id = $2 AND d.type = 'news_item'
+                    """,
+                    org_id, document_id, matches or [],
+                )
+    return int(added or 0)
+
+
+async def news_mark_escalated(org_id: int, doc_id: str, relevance: int, signal_type: str) -> None:
+    """Note on a news item that it became a signal (and keep it past retention)."""
+    if not _pool:
+        return
+    async with _pool.acquire() as conn:
+        await conn.execute(
+            """
+            UPDATE documents SET metadata = metadata || jsonb_build_object(
+                'escalated', jsonb_build_object('relevance', $3::int, 'signal_type', $4::text),
+                'keep', true)
+             WHERE org_id = $1 AND doc_id = $2 AND type = 'news_item'
+            """,
+            org_id, doc_id, relevance, signal_type,
+        )
+
+
+async def list_news_items(org_id: int, *, user_id: Optional[int] = None,
+                          client_id: Optional[int] = None, since: Optional[str] = None,
+                          before: Optional[str] = None, source: Optional[str] = None,
+                          scope: Optional[str] = None, unread_only: bool = False,
+                          limit: int = 50) -> list[dict]:
+    """Newest news items of one org. `since`/`before` are ISO UTC strings
+    compared with metadata.published_at; `scope` is 'client' or 'org'."""
+    if not _pool:
+        return []
+    limit = max(1, min(int(limit or 50), 200))
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT d.id, d.doc_id, d.title, d.metadata, d.created_at,
+                   {_NEWS_CLIENTS_SQL} AS clients,
+                   COALESCE(d.metadata->'read_by', '[]'::jsonb) @> jsonb_build_array($2::bigint) AS is_read
+              FROM documents d
+             WHERE d.org_id = $1 AND d.type = 'news_item'
+               AND ($3::bigint IS NULL OR EXISTS (
+                     SELECT 1 FROM document_links dl
+                       JOIN clients c ON c.id = dl.entity_id AND c.org_id = $1
+                      WHERE dl.document_id = d.id AND dl.entity_type = 'client' AND dl.entity_id = $3))
+               AND ($4::text IS NULL OR d.metadata->>'published_at' >= $4)
+               AND ($5::text IS NULL OR d.metadata->>'published_at' < $5)
+               AND ($6::text IS NULL OR d.metadata->>'source' = $6 OR d.metadata->>'feed_label' = $6)
+               AND ($7::text IS NULL OR d.metadata->>'scope' = $7)
+               AND (NOT $8::bool OR NOT COALESCE(d.metadata->'read_by', '[]'::jsonb) @> jsonb_build_array($2::bigint))
+             ORDER BY d.metadata->>'published_at' DESC NULLS LAST, d.id DESC
+             LIMIT $9
+            """,
+            org_id, user_id or 0, client_id, since, before, source, scope, bool(unread_only), limit,
+        )
+    out = []
+    for r in rows:
+        d = dict(r)
+        if isinstance(d.get("metadata"), str):
+            d["metadata"] = json.loads(d["metadata"])
+        if isinstance(d.get("clients"), str):
+            d["clients"] = json.loads(d["clients"])
+        out.append(d)
+    return out
+
+
+async def news_sources(org_id: int, days: int = 30) -> list[dict]:
+    """Publishers/feeds of this org's recent news items, with counts (filter menu)."""
+    if not _pool:
+        return []
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT COALESCE(NULLIF(metadata->>'source', ''), metadata->>'feed_label') AS source,
+                   count(*) AS n
+              FROM documents
+             WHERE org_id = $1 AND type = 'news_item'
+               AND created_at >= NOW() - ($2 * interval '1 day')
+             GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 60
+            """,
+            org_id, days,
+        )
+    return [{"source": r["source"], "count": r["n"]} for r in rows if r["source"]]
+
+
+async def mark_news_read(org_id: int, user_id: int, doc_ids: Optional[list[str]] = None) -> int:
+    """Mark news items read for one user (all of the org's items when doc_ids is None)."""
+    if not _pool:
+        return 0
+    async with _pool.acquire() as conn:
+        tag = await conn.execute(
+            """
+            UPDATE documents
+               SET metadata = jsonb_set(metadata, '{read_by}',
+                       COALESCE(metadata->'read_by', '[]'::jsonb) || jsonb_build_array($2::bigint))
+             WHERE org_id = $1 AND type = 'news_item'
+               AND ($3::text[] IS NULL OR doc_id = ANY($3::text[]))
+               AND NOT COALESCE(metadata->'read_by', '[]'::jsonb) @> jsonb_build_array($2::bigint)
+            """,
+            org_id, user_id, doc_ids,
+        )
+    try:
+        return int(str(tag).split()[-1])
+    except (ValueError, IndexError):
+        return 0
+
+
+async def delete_news_items_before(cutoff: datetime, batch_size: int = 2000,
+                                   max_batches: int = 50) -> int:
+    """Retention: delete feed items fetched before `cutoff`, all orgs. Items that
+    became a signal (`metadata.keep`) stay; the signal is the knowledge."""
+    if not _pool:
+        return 0
+    total = 0
+    async with _pool.acquire() as conn:
+        for _ in range(max_batches):
+            n = await conn.fetchval(
+                """
+                WITH doomed AS (
+                    SELECT id FROM documents
+                     WHERE type = 'news_item' AND created_at < $1
+                       AND COALESCE(metadata->>'keep', 'false') <> 'true'
+                     ORDER BY id
+                     LIMIT $2
+                ), gone AS (
+                    DELETE FROM documents WHERE id IN (SELECT id FROM doomed)
+                    RETURNING 1
+                )
+                SELECT count(*) FROM gone
+                """,
+                cutoff, batch_size,
+            )
+            n = int(n or 0)
+            total += n
+            if n < batch_size:
+                break
+    return total
+
+
+# ---------------------------------------------------------------------------
 # Documents
 # ---------------------------------------------------------------------------
 
@@ -2583,6 +2828,7 @@ async def list_documents(
                  AND dl.entity_type = 'client'
                  AND dl.entity_id   = $2
                 WHERE d.org_id = $1
+                  AND d.type <> 'news_item'   -- feed headlines: /api/news/items
                 ORDER BY d.created_at DESC
                 """,
                 org_id, client_id,
@@ -2598,6 +2844,7 @@ async def list_documents(
                  AND dl.entity_type = 'contact'
                  AND dl.entity_id   = $2
                 WHERE d.org_id = $1
+                  AND d.type <> 'news_item'   -- feed headlines: /api/news/items
                 ORDER BY d.created_at DESC
                 """,
                 org_id, contact_id,
@@ -3174,6 +3421,8 @@ async def seed_default_heartbeats(org_id: int) -> None:
         ("rep_digest",      "0 8 */2 * *", "Every 2 days: build a short per-rep client digest (what's new + top next actions) for each seller; store as pending for admin review/send and Telegram-remind the admin."),
         ("task_reminder",   "0 8 * * *",   "Email each rep the tasks they have due today or overdue, so follow-ups don't slip."),
         ("research_qa",     "30 6 * * *",  "Sample recent agent-written research and flag quality problems (no LLM): stale synthesis that lags newer findings, cross-client contamination, and claims with no sources. Write flags into each doc + a QA summary report."),
+        # keep in step with NEWS_FEEDS_CRON / NEWS_FEEDS_TASK in routers/pipeline.py
+        ("news_feeds",      "17 * * * *",  "Read the news feeds (RSS/Atom, no LLM): generic business feeds plus a search feed per client; store new headlines, link them to the clients they mention, and turn strong client matches into signals when an LLM is configured."),
     ]
     async with _pool.acquire() as conn:
         for agent_type, cron_expr, task in defaults:

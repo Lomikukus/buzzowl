@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fictional demo feed: every company and story here is invented (see scripts/seed_demo.py). -->
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Wirtschaftsticker (Demo)</title>
+    <link>https://wirtschaftsticker.example/</link>
+    <description>Fictional business headlines for the Buzzowl demo workspace</description>
+    <language>de</language>
+    <item>
+      <title>Northwind Logistics bündelt Disposition in neuem Planungs-Hub Hamburg</title>
+      <link>https://wirtschaftsticker.example/2026/12/northwind-planungshub?utm_source=rss</link>
+      <pubDate>Fri, 11 Dec 2026 11:52:00 +0100</pubDate>
+      <dc:creator>Lena Hartmann</dc:creator>
+      <description><![CDATA[<p>Der Spediteur legt die Tourenplanung dreier Regionen zusammen und sucht dafür ein neues Transportmanagementsystem.</p>]]></description>
+    </item>
+    <item>
+      <title>Solaris Energy steigt bei Industrie-Batteriespeichern ein</title>
+      <link>https://wirtschaftsticker.example/2026/12/solaris-speicher</link>
+      <pubDate>Fri, 11 Dec 2026 11:20:00 +0100</pubDate>
+      <description>Nach dem Solargeschäft will das Unternehmen Gewerbekunden mit Speichern ab 500 kWh beliefern.</description>
+    </item>
+    <item>
+      <title>EZB lässt Leitzins unverändert – Mittelstand hofft auf 2027</title>
+      <link>https://wirtschaftsticker.example/2026/12/ezb-leitzins</link>
+      <pubDate>Fri, 11 Dec 2026 10:45:00 +0100</pubDate>
+      <description>Kredite bleiben teuer; Investitionen in IT werden vielerorts verschoben.</description>
+    </item>
+    <item>
+      <title>Meridian Health übernimmt zwei Privatkliniken in Bayern</title>
+      <link>https://wirtschaftsticker.example/2026/12/meridian-kliniken</link>
+      <pubDate>Fri, 11 Dec 2026 10:05:00 +0100</pubDate>
+      <description>Mit den Häusern in Rosenheim und Landshut wächst der Verbund auf dreizehn Kliniken; die Patientenverwaltung soll vereinheitlicht werden.</description>
+    </item>
+    <item>
+      <title>Lkw-Maut: Speditionen rechnen mit weiteren Mehrkosten</title>
+      <link>https://wirtschaftsticker.example/2026/12/lkw-maut</link>
+      <pubDate>Fri, 11 Dec 2026 09:30:00 +0100</pubDate>
+      <description>Der Branchenverband erwartet, dass vor allem mittelgroße Spediteure die Kosten an Kunden weitergeben.</description>
+    </item>
+    <item>
+      <title>Volt &amp; Kettle ruft Wasserkocher-Serie VK-200 zurück</title>
+      <link>https://wirtschaftsticker.example/2026/12/volt-kettle-rueckruf</link>
+      <pubDate>Fri, 11 Dec 2026 08:50:00 +0100</pubDate>
+      <description>Ein fehlerhafter Schalter betrifft rund 4.000 Geräte; der Service soll Tauschtermine binnen zwei Wochen vergeben.</description>
+    </item>
+    <item>
+      <title>ifo-Index: Stimmung in der Industrie hellt sich leicht auf</title>
+      <link>https://wirtschaftsticker.example/2026/12/ifo-index</link>
+      <pubDate>Fri, 11 Dec 2026 08:10:00 +0100</pubDate>
+      <description>Vor allem Maschinenbauer berichten von mehr Aufträgen.</description>
+    </item>
+    <item>
+      <title>Neue EU-Regeln zum Recht auf Reparatur treffen Hausgerätehersteller</title>
+      <link>https://wirtschaftsticker.example/2026/12/recht-auf-reparatur</link>
+      <pubDate>Thu, 10 Dec 2026 17:40:00 +0100</pubDate>
+      <description>Ersatzteile müssen künftig zehn Jahre lang lieferbar sein.</description>
+    </item>
+  </channel>
+</rss>

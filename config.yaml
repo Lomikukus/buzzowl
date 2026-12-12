@@ -41,6 +41,7 @@ retention:
                                 #   their agent_run_id is set to NULL by the existing FK)
   prompt_log_days: 180          # generous on purpose: the evaluation endpoints look back
                                 #   up to 365 days — raise to 365 to keep the full eval range
+  news_item_days: 45            # news-feed headlines (newsfeeds.py); ones that became a signal stay
   batch_size: 2000              # rows per statement; the job loops until done, max 50 batches/table/night
 
 # Embeddings — power the vector half of hybrid search.
