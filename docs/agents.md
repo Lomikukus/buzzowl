@@ -63,8 +63,12 @@ level 0.
 
 ## Watching a run
 
-- **Agents page** (`/agents`) — live tool calls over WebSocket, run history,
-  autonomy audit.
+- **Agents page** (`/agents`) — a git-style timeline: one lane per run, tool calls
+  as dots, written documents as diamonds, a branch where a run started another and
+  a merge where reports fed a later step (`GET /api/agents/timeline`). Runs record
+  their parent in `agent_runs.parent_run_id` / `merge_run_ids` (migration 014);
+  older runs get the links inferred (dashed). Also run history and autonomy audit.
+  Demo data: `python scripts/seed_demo_runs.py` (`--remove` takes it out).
 - **Logs**: `docker compose logs -f agent-pi`
 - **SQL**:
 

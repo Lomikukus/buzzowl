@@ -1,12 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<link rel="stylesheet" href="/static/theme.css?v=20261212u">
+<link rel="stylesheet" href="/static/theme.css?v=20260817a">
 <script>try{if(localStorage.getItem('wk_theme')==='carbon')document.documentElement.setAttribute('data-theme','carbon');}catch(e){}</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Buzzowl — Agent Dashboard</title>
-    <script src="/static/vendor/d3.min.js"></script>
+    <script src="/static/vendor/marked.min.js" integrity="sha256-Pn59f+s+XVjLbIBPaKtcJMx+XrYnD9bly7kSRzkhfQw=" crossorigin="anonymous"></script>
+    <script src="/static/vendor/purify.min.js" integrity="sha256-9ppGAiqx9T6WnI67ypgXLImVeFqbO+cupKEtJbGhv2c=" crossorigin="anonymous"></script>
+    <script src="/static/components/safe-markdown.js?v=20261201a"></script>
+    <script src="/static/components/agent-timeline.js?v=20261212a"></script>
     <script src="/static/components/navbar.js?v=20261212m1"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -88,6 +91,8 @@
         /* ── Filter bar ── */
         .filter-bar {
             display: flex;
+            flex-wrap: wrap;
+            row-gap: 0.3rem;
             align-items: center;
             gap: 0.6rem;
             padding: 0.4rem 0.9rem;
@@ -95,39 +100,80 @@
             flex-shrink: 0;
         }
         .filter-bar label { font-size: 0.68rem; color: var(--c-faint, #555); }
+        .filter-bar select { max-width: 11rem; }
         select {
             background: var(--c-ink, #111); color: var(--c-text3, #bbb); border: 1px solid var(--c-line, #2a2a2a);
             border-radius: 3px; padding: 0.15rem 0.35rem;
             font-size: 0.7rem; font-family: inherit;
         }
-        #graph-count { font-size: 0.65rem; color: var(--c-faint2, #444); margin-left: auto; }
-
-        /* ── Graph ── */
-        #graph-wrapper {
-            flex: 1;
-            position: relative;
-            min-height: 0;
-            overflow: hidden;
+        #tl-count { font-size: 0.65rem; color: var(--c-faint, #555); margin-left: auto; white-space: nowrap; }
+        .seg { display: inline-flex; border: 1px solid var(--c-line, #2a2a2a); border-radius: 3px; overflow: hidden; }
+        .seg button {
+            background: var(--c-ink, #111); color: var(--c-muted, #888); border: none; font-family: inherit;
+            font-size: 0.68rem; padding: 0.15rem 0.5rem; cursor: pointer;
         }
-        #graph-svg { display: block; background: var(--c-ink, #111); width: 100%; height: 100%; }
+        .seg button + button { border-left: 1px solid var(--c-line, #2a2a2a); }
+        .seg button.on { background: var(--c-line, #2a2a2a); color: var(--c-text, #ddd); }
 
-        .links line { stroke: var(--c-line, #2a2a2a); stroke-width: 1.5; }
-        .nodes .node { cursor: pointer; }
-        .nodes .node circle { stroke-width: 1.5; }
-        .nodes .node text {
-            font-size: 7px; fill: var(--c-text3, #aaa); pointer-events: none;
-            dominant-baseline: middle; text-anchor: middle;
+        /* ── Timeline ── */
+        :root {
+            --tl-running: var(--c-blue, #569cd6); --tl-failed: var(--c-red, #f14c4c);
+            --tl-done: #3fb68b; --tl-pending: #8d8d8d; --tl-cancelled: #a0a0a0;
         }
-        .nodes .node.selected circle { stroke-width: 3 !important; }
-        .nodes .node.running circle { animation: nodePulse 1.8s infinite; }
-        @keyframes nodePulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
-
-        .graph-legend {
-            position: absolute; bottom: 8px; left: 10px;
-            display: flex; gap: 10px; flex-wrap: wrap;
+        .tl-legend {
+            display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap;
+            padding: 0.3rem 0.9rem; border-bottom: 1px solid var(--c-bg, #1e1e1e);
+            font-size: 0.62rem; color: var(--c-faint, #555); flex-shrink: 0;
         }
-        .leg { display: flex; align-items: center; gap: 4px; font-size: 0.63rem; color: var(--c-faint, #555); }
-        .leg-dot { width: 8px; height: 8px; border-radius: 50%; }
+        .tl-legend .lg { display: inline-flex; align-items: center; gap: 0.3rem; }
+        .tl-legend svg { overflow: visible; }
+        #tl-wrapper { flex: 1; position: relative; min-height: 0; overflow: auto; background: var(--c-ink, #111); }
+        #tl-canvas { min-width: 640px; }
+        .tl-svg { display: block; font-family: inherit; }
+        .tl-graph-bg { fill: transparent; }
+        .tl-flow-rule { stroke: var(--c-line, #2a2a2a); }
+        .tl-flow-title { font-size: 10.5px; fill: var(--c-text2, #ccc); font-weight: 600; }
+        .tl-flow-meta { font-size: 9.5px; fill: var(--c-faint, #666); }
+        .tl-fold { stroke: var(--c-line2, #333); stroke-dasharray: 2 3; }
+        .tl-fold-label { font-size: 8.5px; fill: var(--c-faint, #666); }
+        .tl-lane { cursor: pointer; outline: none; }
+        .tl-row-bg { fill: transparent; }
+        .tl-lane:hover .tl-row-bg, .tl-lane:focus .tl-row-bg { fill: rgba(127, 127, 127, 0.07); }
+        .tl-lane.selected .tl-row-bg { fill: rgba(86, 156, 214, 0.13); }
+        .tl-tree { font-size: 10px; fill: var(--c-faint2, #555); }
+        .tl-chip-text { font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+        .tl-subject { font-size: 10.5px; fill: var(--c-text, #ddd); }
+        .tl-meta { font-size: 9px; fill: var(--c-faint, #666); }
+        .tl-meta.st-text-failed { fill: var(--tl-failed); }
+        .tl-meta.st-text-running { fill: var(--tl-running); }
+        .tl-line { stroke-width: 3; stroke-linecap: round; }
+        .st-line-running { stroke-dasharray: 7 4; animation: tlDash 0.9s linear infinite; }
+        .st-line-pending { stroke-dasharray: 1 4; stroke-width: 2.5; }
+        .st-line-cancelled { stroke-dasharray: 4 3; opacity: 0.7; }
+        @keyframes tlDash { to { stroke-dashoffset: -11; } }
+        .tl-start { fill: var(--c-ink, #111); stroke-width: 2; }
+        .tl-merge-ring { fill: none; stroke-width: 1.4; opacity: 0.8; }
+        .tl-x { stroke-width: 2.4; stroke-linecap: round; fill: none; }
+        .tl-head-ping { stroke-width: 1.5; transform-box: fill-box; transform-origin: center; animation: tlPing 1.4s ease-out infinite; }
+        @keyframes tlPing { from { transform: scale(1); opacity: 0.9; } to { transform: scale(2.8); opacity: 0; } }
+        .tl-dot { stroke: var(--c-ink, #111); stroke-width: 1; }
+        .tl-dot:hover, .tl-dot.sel { stroke: #fff; stroke-width: 1.6; }
+        .tl-doc { stroke-width: 1.2; }
+        .tl-step-label { font-size: 8.5px; fill: var(--c-muted, #888); pointer-events: none; }
+        .tl-step-label.doc { fill: #6fd3a8; }
+        .tl-more { font-size: 8.5px; fill: var(--c-faint, #666); }
+        .tl-branch, .tl-merge { fill: none; stroke-width: 1.7; opacity: 0.75; }
+        .tl-branch.inferred, .tl-merge.inferred { stroke-dasharray: 4 3; }
+        .tl-now { stroke: var(--tl-running); stroke-dasharray: 2 3; opacity: 0.6; }
+        .tl-now-label { font-size: 8px; fill: var(--tl-running); }
+        .tl-empty { color: var(--c-faint, #666); font-size: 0.78rem; padding: 2.5rem 1.5rem; line-height: 1.6; }
+        .tl-empty b { color: var(--c-text2, #ccc); font-weight: normal; }
+        #tl-tip {
+            position: fixed; pointer-events: none; z-index: 300; display: none; white-space: pre-line;
+            background: var(--c-surface, #262626); color: var(--c-text, #ddd); border: 1px solid var(--c-line2, #333);
+            border-radius: 4px; padding: 0.35rem 0.5rem; font-size: 0.68rem; max-width: 360px; line-height: 1.4;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+        }
 
         /* ── Queue ── */
         .queue-section {
@@ -188,7 +234,8 @@
             border-bottom: 1px solid var(--c-bg, #1e1e1e);
             flex-shrink: 0;
         }
-        .feed-head .s-label { margin: 0; }
+        .feed-head { flex-wrap: wrap; row-gap: 0.25rem; }
+        .feed-head .s-label { margin: 0; white-space: nowrap; }
         #feed-count { font-size: 0.65rem; color: var(--c-faint2, #444); margin-left: auto; }
         .btn-xs { padding: 0.1rem 0.35rem; font-size: 0.6rem; }
 
@@ -281,13 +328,17 @@
         /* ── Detail panel ── */
         .detail-panel {
             position: fixed; right: 0; top: 0; bottom: 0;
-            width: 360px; background: #161616;
+            width: 440px; max-width: 100vw; background: var(--c-bg, #161616);
             border-left: 1px solid var(--c-line, #2a2a2a);
             transform: translateX(100%);
             transition: transform 0.18s ease;
             overflow-y: auto; z-index: 100;
         }
         .detail-panel.open { transform: translateX(0); }
+        /* with the panel open the timeline narrows instead of hiding under it */
+        body.panel-open .live-feed { display: none; }
+        body.panel-open .center { margin-right: 440px; }
+        @media (max-width: 1100px) { body.panel-open .center { margin-right: 0; } }
         .dp-head {
             display: flex; align-items: center; gap: 0.5rem;
             padding: 0.7rem 0.85rem;
@@ -312,6 +363,45 @@
             border-bottom: 1px solid var(--c-bg, #1e1e1e); cursor: pointer;
         }
         .children-list li:hover { color: var(--c-text3, #aaa); }
+
+        /* run detail (timeline) */
+        .rd-status { display: inline-block; font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.06em;
+                     padding: 0.05rem 0.35rem; border-radius: 2px; border: 1px solid currentColor; }
+        .rd-status.st-running { color: var(--tl-running); } .rd-status.st-done { color: var(--tl-done); }
+        .rd-status.st-failed { color: var(--tl-failed); } .rd-status.st-pending { color: var(--tl-pending); }
+        .rd-status.st-cancelled { color: var(--tl-cancelled); }
+        .rd-links a, .rd-link { color: var(--c-blue, #569cd6); cursor: pointer; text-decoration: none; }
+        .rd-links a:hover, .rd-link:hover { text-decoration: underline; }
+        .rd-links span + span::before { content: ' · '; color: var(--c-faint2, #444); }
+        .rd-pre { white-space: pre-wrap; font-size: 0.68rem; color: var(--c-text3, #aaa); background: var(--c-ink, #111);
+                  border-radius: 3px; padding: 0.4rem 0.5rem; max-height: 9.5rem; overflow: auto; }
+        .rd-pre.open { max-height: none; }
+        .rd-kv { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 0.6rem; font-size: 0.68rem; }
+        .rd-kv dt { color: var(--c-faint, #555); } .rd-kv dd { color: var(--c-text2, #ccc); word-break: break-word; }
+        .rd-doc { display: flex; gap: 0.4rem; align-items: baseline; padding: 0.25rem 0; border-bottom: 1px solid var(--c-bg2, #1a1a1a);
+                  font-size: 0.7rem; cursor: pointer; }
+        .rd-doc:hover .rd-doc-title { text-decoration: underline; }
+        .rd-type { font-size: 0.58rem; padding: 0.02rem 0.3rem; border-radius: 2px; background: rgba(63,182,139,0.14);
+                   color: #6fd3a8; flex-shrink: 0; }
+        .rd-doc-title { color: var(--c-text2, #ccc); flex: 1; min-width: 0; }
+        .rd-steps { list-style: none; max-height: 22rem; overflow-y: auto; border: 1px solid var(--c-bg2, #1a1a1a); border-radius: 3px; }
+        .rd-step { display: grid; grid-template-columns: 0.6rem 6.6rem 1fr auto; gap: 0.35rem; align-items: baseline;
+                   padding: 0.2rem 0.45rem; font-size: 0.67rem; border-bottom: 1px solid var(--c-bg2, #1a1a1a); cursor: pointer; }
+        .rd-step:hover { background: var(--c-bg2, #1a1a1a); }
+        .rd-step.sel { background: rgba(86,156,214,0.12); }
+        .rd-step .k { width: 0.5rem; height: 0.5rem; border-radius: 50%; align-self: center; }
+        .rd-step .t { color: var(--c-muted, #888); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .rd-step .l { color: var(--c-text2, #ccc); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .rd-step .ts { color: var(--c-faint2, #555); font-size: 0.6rem; }
+        .rd-step-detail { grid-column: 1 / -1; padding: 0.3rem 0 0.2rem 1rem; }
+        .rd-step-detail .rd-pre { max-height: 12rem; }
+        .rd-md { font-family: var(--c-font-sans, system-ui, sans-serif); font-size: 0.78rem; line-height: 1.5;
+                 color: var(--c-text2, #ccc); background: var(--c-ink, #111); border-radius: 4px; padding: 0.5rem 0.7rem;
+                 max-height: 26rem; overflow: auto; }
+        .rd-md h1, .rd-md h2, .rd-md h3 { font-size: 0.86rem; margin: 0.6rem 0 0.3rem; color: var(--c-text, #ddd); }
+        .rd-md ul { padding-left: 1.1rem; } .rd-md p { margin: 0.3rem 0; }
+        .rd-md a { color: var(--c-blue, #569cd6); }
+        .rd-error { color: var(--tl-failed); font-size: 0.72rem; white-space: pre-wrap; }
 
         /* ── New research modal ── */
         .overlay {
@@ -429,7 +519,11 @@
             <button class="btn primary" onclick="openModal()">+ Research</button>
         </div>
         <div class="sidebar-section">
-            <div class="s-label">Queue Stats</div>
+            <div class="s-label">Agents now</div>
+            <div id="ar-cards"><div style="color:var(--c-faint2, #444);font-size:0.7rem">Loading…</div></div>
+        </div>
+        <div class="sidebar-section">
+            <div class="s-label" title="The Python deep-research queue (research_tasks)">Deep-research queue</div>
             <div class="stat-row"><span class="stat-lbl">pending</span><span id="c-pending" class="v-pending">0</span></div>
             <div class="stat-row"><span class="stat-lbl">running</span><span id="c-running" class="v-running">0</span></div>
             <div class="stat-row"><span class="stat-lbl">done</span>   <span id="c-done"    class="v-done"   >0</span></div>
@@ -437,60 +531,46 @@
             <div class="stat-row"><span class="stat-lbl">total</span>  <span id="c-total"   style="color:var(--c-muted, #888)">0</span></div>
         </div>
         <div class="sidebar-section">
-            <div class="s-label">Active Tasks</div>
+            <div class="s-label">Active queue tasks</div>
             <div id="active-cards"><div style="color:var(--c-line2, #333);font-size:0.7rem">No active tasks</div></div>
-        </div>
-        <div class="sidebar-section">
-            <div class="s-label">Agent Runs</div>
-            <div id="ar-cards"><div style="color:var(--c-line2, #333);font-size:0.7rem">No recent runs</div></div>
         </div>
     </div>
 
     <!-- Center -->
     <div class="center">
         <div class="filter-bar">
-            <label>Subject</label>
-            <select id="f-subject" onchange="applyFilter()">
+            <label for="f-client">Client</label>
+            <select id="f-client" onchange="applyTimelineFilter()"><option value="">All</option></select>
+            <label for="f-type">Agent</label>
+            <select id="f-type" onchange="applyTimelineFilter()"><option value="">All types</option></select>
+            <label for="f-status">Status</label>
+            <select id="f-status" onchange="applyTimelineFilter()">
                 <option value="">All</option>
-            </select>
-            <label>Type</label>
-            <select id="f-type" onchange="applyFilter()">
-                <option value="">All types</option>
-                <option value="orchestrate">orchestrate</option>
-                <option value="web_search">web_search</option>
-                <option value="fetch_url">fetch_url</option>
-                <option value="analyze">analyze</option>
-                <option value="aggregate">aggregate</option>
-                <option value="profile_lookup">profile_lookup</option>
-            </select>
-            <label>Status</label>
-            <select id="f-status" onchange="applyFilter()">
-                <option value="">All</option>
-                <option value="pending">pending</option>
                 <option value="running">running</option>
+                <option value="pending">waiting</option>
                 <option value="done">done</option>
                 <option value="failed">failed</option>
+                <option value="cancelled">cancelled</option>
             </select>
-            <span id="graph-count"></span>
+            <span class="seg" id="f-window" role="group" aria-label="Time window">
+                <button data-w="24h" onclick="setWindow('24h')">24h</button><button data-w="7d" onclick="setWindow('7d')">7d</button><button data-w="30d" onclick="setWindow('30d')">30d</button>
+            </span>
+            <span id="tl-count"></span>
         </div>
+        <div class="tl-legend" id="tl-legend"></div>
 
-        <div id="graph-wrapper">
-            <svg id="graph-svg"></svg>
-            <div class="graph-legend">
-                <div class="leg"><div class="leg-dot" style="background:var(--c-faint, #555)"></div>pending</div>
-                <div class="leg"><div class="leg-dot" style="background:var(--c-blue, #569cd6)"></div>running</div>
-                <div class="leg"><div class="leg-dot" style="background:var(--c-accent, #4ec9b0)"></div>done</div>
-                <div class="leg"><div class="leg-dot" style="background:var(--c-red, #f14c4c)"></div>failed</div>
-            </div>
+        <div id="tl-wrapper">
+            <div id="tl-canvas"></div>
         </div>
+        <div id="tl-tip"></div>
 
-        <div class="queue-section">
-            <div class="queue-head">
-                <span class="s-label" style="margin:0">Task Queue</span>
+        <div class="queue-section" id="queue-section">
+            <div class="queue-head" onclick="toggleQueue(event)" style="cursor:pointer">
+                <span class="s-label" style="margin:0"><span id="queue-caret">▸</span> Deep-research queue <span id="queue-n" style="color:var(--c-faint2, #444)"></span></span>
                 <span style="flex:1"></span>
                 <button class="btn" style="padding:0.18rem 0.45rem;font-size:0.63rem" onclick="refreshAll()">↻</button>
             </div>
-            <div id="queue-list"></div>
+            <div id="queue-list" style="display:none"></div>
         </div>
     </div>
 
@@ -645,7 +725,7 @@ loginSubmitBtn.addEventListener('click', async () => {
             setToken(d.token);
             hideLoginOverlay();
             window.navbarRefreshUser?.();
-            loadServiceRuns();
+            loadTimeline();
         }
     } catch { loginError.textContent = 'Could not reach server'; }
     finally   { loginSubmitBtn.disabled = false; }
@@ -663,23 +743,6 @@ let paused = false;
 const collapsedSubjects = new Set();
 let feedEvents = [];
 const FEED_MAX = 200;
-
-const STATUS_COLOR = {
-    pending: '#555',
-    running: '#569cd6',
-    done:    '#4ec9b0',
-    failed:  '#f14c4c',
-    skipped: '#2a2a2a',
-};
-const TYPE_SHORT = {
-    orchestrate:   'ORCH',
-    web_search:    'SRCH',
-    fetch_url:     'FTCH',
-    profile_lookup:'PROF',
-    analyze:       'ANLZ',
-    aggregate:     'AGG',
-    summarise:     'SUM',
-};
 
 // ─── WebSocket ────────────────────────────────────────────────────────────────
 let ws = null;
@@ -719,7 +782,7 @@ function handleMessage(msg) {
                 t._worker = msg.worker_id;
             }
             addFeedEntry(msg);
-            renderStats(); renderActive(); updateNodeVisuals(); renderQueue();
+            renderStats(); renderActive(); renderQueue();
             break;
 
         case 'task_completed':
@@ -729,25 +792,17 @@ function handleMessage(msg) {
                 t.elapsed_s = msg.elapsed_s;
             }
             addFeedEntry(msg);
-            renderStats(); renderActive(); updateNodeVisuals(); renderQueue();
+            renderStats(); renderActive(); renderQueue();
             break;
 
         case 'task_failed':
             if (tasks.has(msg.task_id)) tasks.get(msg.task_id).status = 'failed';
             addFeedEntry(msg);
-            renderStats(); renderActive(); updateNodeVisuals(); renderQueue();
+            renderStats(); renderActive(); renderQueue();
             break;
 
         case 'tasks_spawned':
-            (msg.new_tasks || []).forEach(t => {
-                const parent = tasks.get(t.parent_task_id);
-                const nt = norm(t);
-                if (parent && parent.x != null) {
-                    nt.x = parent.x + (Math.random() - 0.5) * 40;
-                    nt.y = parent.y + (Math.random() - 0.5) * 40;
-                }
-                tasks.set(t.id, nt);
-            });
+            (msg.new_tasks || []).forEach(t => tasks.set(t.id, norm(t)));
             render();
             break;
 
@@ -875,34 +930,26 @@ function refreshAll() {
     }
 }
 
-// ─── Filters ─────────────────────────────────────────────────────────────────
+// ─── Deep-research queue (research_tasks, live over the WebSocket) ───────────
 function getFiltered() {
-    const sf  = document.getElementById('f-subject').value;
-    const tf  = document.getElementById('f-type').value;
-    const stf = document.getElementById('f-status').value;
+    const cf = document.getElementById('f-client').value;
     let arr = Array.from(tasks.values());
-    if (sf)  arr = arr.filter(t => t.subject === sf);
-    if (tf)  arr = arr.filter(t => t.task_type === tf);
-    if (stf) arr = arr.filter(t => t.status === stf);
+    if (cf) arr = arr.filter(t => (t.subject || '').toLowerCase() === cf.toLowerCase());
     return arr;
 }
 
-function applyFilter() { renderGraph(); renderQueue(); }
-
-function updateSubjectFilter() {
-    const subjects = [...new Set(Array.from(tasks.values()).map(t => t.subject))].sort();
-    const sel = document.getElementById('f-subject');
-    const cur = sel.value;
-    sel.innerHTML = '<option value="">All</option>' +
-        subjects.map(s => `<option value="${esc(s)}"${s === cur ? ' selected' : ''}>${esc(s)}</option>`).join('');
+function toggleQueue(e) {
+    if (e && e.target.closest('button')) return;
+    const list = document.getElementById('queue-list');
+    const open = list.style.display === 'none';
+    list.style.display = open ? '' : 'none';
+    document.getElementById('queue-caret').textContent = open ? '▾' : '▸';
 }
 
 // ─── Render ───────────────────────────────────────────────────────────────────
 function render() {
-    updateSubjectFilter();
     renderStats();
     renderActive();
-    renderGraph();
     renderQueue();
 }
 
@@ -914,6 +961,7 @@ function renderStats() {
     document.getElementById('c-done').textContent    = counts.done;
     document.getElementById('c-failed').textContent  = counts.failed;
     document.getElementById('c-total').textContent   = tasks.size;
+    document.getElementById('queue-n').textContent   = tasks.size ? `(${tasks.size})` : '';
 }
 
 function renderActive() {
@@ -1010,148 +1058,21 @@ function norm(t) {
         created_at:   t.created_at || null,
         completed_at: t.completed_at || null,
         elapsed_s:    t.elapsed_s || null,
-        x: t.x || null,
-        y: t.y || null,
     };
-}
-
-// ─── D3 Force Graph ───────────────────────────────────────────────────────────
-let svgEl, svgG, linkG, nodeG, simulation;
-let linkSel, nodeSel;
-
-function initGraph() {
-    svgEl = d3.select('#graph-svg');
-
-    svgEl.append('defs').append('marker')
-        .attr('id', 'arrow')
-        .attr('viewBox', '0 -5 10 10')
-        .attr('refX', 18).attr('refY', 0)
-        .attr('markerWidth', 5).attr('markerHeight', 5)
-        .attr('orient', 'auto')
-        .append('path').attr('d', 'M0,-5L10,0L0,5').attr('fill', '#333');
-
-    svgEl.call(
-        d3.zoom().scaleExtent([0.1, 6])
-            .on('zoom', e => svgG.attr('transform', e.transform))
-    );
-
-    svgG  = svgEl.append('g');
-    linkG = svgG.append('g').attr('class', 'links');
-    nodeG = svgG.append('g').attr('class', 'nodes');
-
-    simulation = d3.forceSimulation()
-        .force('link',    d3.forceLink().id(d => d.id).distance(80).strength(0.9))
-        .force('charge',  d3.forceManyBody().strength(-200))
-        .force('center',  d3.forceCenter())
-        .force('collide', d3.forceCollide(24))
-        .alphaDecay(0.025)
-        .on('tick', ticked);
-
-    const ro = new ResizeObserver(updateGraphSize);
-    ro.observe(document.getElementById('graph-wrapper'));
-    updateGraphSize();
-}
-
-function updateGraphSize() {
-    const el = document.getElementById('graph-wrapper');
-    const w = el.clientWidth  || 600;
-    const h = el.clientHeight || 400;
-    svgEl.attr('width', w).attr('height', h);
-    if (simulation) {
-        simulation.force('center', d3.forceCenter(w / 2, h / 2));
-        simulation.alpha(0.05).restart();
-    }
-}
-
-function renderGraph() {
-    if (!simulation) return;
-
-    const filtered = getFiltered();
-    const nodeIds  = new Set(filtered.map(t => t.id));
-    const links = filtered
-        .filter(t => t.parent_task_id != null && nodeIds.has(t.parent_task_id))
-        .map(t => ({ id: `${t.parent_task_id}-${t.id}`, source: t.parent_task_id, target: t.id }));
-
-    document.getElementById('graph-count').textContent =
-        `${filtered.length} nodes · ${links.length} edges`;
-
-    const lu = linkG.selectAll('line').data(links, d => d.id);
-    lu.exit().remove();
-    linkSel = lu.enter().append('line')
-        .attr('marker-end', 'url(#arrow)')
-        .merge(lu);
-
-    const nu = nodeG.selectAll('g.node').data(filtered, d => d.id);
-    nu.exit().remove();
-
-    const drag = d3.drag()
-        .on('start', (e, d) => { if (!e.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
-        .on('drag',  (e, d) => { d.fx = e.x; d.fy = e.y; })
-        .on('end',   (e, d) => { if (!e.active) simulation.alphaTarget(0); d.fx = null; d.fy = null; });
-
-    const ne = nu.enter().append('g')
-        .attr('class', 'node')
-        .call(drag)
-        .on('click', (e, d) => { e.stopPropagation(); showDetail(d.id); });
-
-    ne.append('circle');
-    ne.append('text');
-
-    nodeSel = ne.merge(nu);
-    updateNodeVisuals();
-
-    simulation.nodes(filtered);
-    simulation.force('link').links(links);
-    simulation.alpha(0.3).restart();
-}
-
-function updateNodeVisuals() {
-    if (!nodeSel) return;
-    nodeSel
-        .classed('selected', d => d.id === selectedTaskId)
-        .classed('running',  d => d.status === 'running');
-
-    nodeSel.select('circle')
-        .attr('r', d => Math.max(7, 15 - d.depth * 2))
-        .attr('fill',   d => col(STATUS_COLOR[d.status] || '#555', 0.18))
-        .attr('stroke', d => STATUS_COLOR[d.status] || '#555')
-        .attr('stroke-width', d => d.id === selectedTaskId ? 3 : 1.5);
-
-    nodeSel.select('text')
-        .text(d => TYPE_SHORT[d.task_type] || d.task_type.slice(0, 4).toUpperCase());
-}
-
-function ticked() {
-    if (linkSel) {
-        linkSel
-            .attr('x1', d => (d.source.x || 0))
-            .attr('y1', d => (d.source.y || 0))
-            .attr('x2', d => (d.target.x || 0))
-            .attr('y2', d => (d.target.y || 0));
-    }
-    if (nodeSel) {
-        nodeSel.attr('transform', d => `translate(${d.x || 0},${d.y || 0})`);
-    }
-}
-
-function col(hex, alpha) {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r},${g},${b},${alpha})`;
 }
 
 // ─── Task Detail Panel ────────────────────────────────────────────────────────
 async function showDetail(taskId) {
     selectedTaskId = taskId;
-    updateNodeVisuals();
+    selectedRun = null;
+    document.body.classList.add('panel-open');
 
     document.getElementById('detail-panel').classList.add('open');
     document.getElementById('dp-body').innerHTML =
         '<div style="color:var(--c-faint2, #444);font-size:0.75rem;padding:0.5rem">Loading…</div>';
 
     try {
-        const res = await fetch(`/api/research/tasks/${taskId}`);
+        const res = await fetch(`/api/research/tasks/${taskId}`, { headers: authHeaders() });
         if (!res.ok) throw new Error(res.status);
         renderDetail(await res.json());
     } catch (_) {
@@ -1220,9 +1141,12 @@ function renderDetail(task) {
 }
 
 function closeDetail() {
+    const wasRun = selectedRun != null;
     selectedTaskId = null;
+    selectedRun = null; selectedStep = null;
     document.getElementById('detail-panel').classList.remove('open');
-    updateNodeVisuals();
+    document.body.classList.remove('panel-open');
+    if (wasRun) { renderTimeline(); if (location.hash.startsWith('#run=')) history.replaceState(null, '', location.pathname); }
 }
 
 // ─── Queue Controls ───────────────────────────────────────────────────────────
@@ -1307,7 +1231,7 @@ async function submitResearch() {
             document.getElementById('r-angles').value  = '';
             document.getElementById('r-brain').value   = '';
             document.getElementById('r-model').value   = '';
-            setTimeout(loadServiceRuns, 1000);
+            setTimeout(loadTimeline, 1000);
         } else {
             const err = await res.json().catch(() => ({}));
             alert(err.detail || 'Failed to start research');
@@ -1337,10 +1261,12 @@ function fmtDate(dt) {
 
 // ─── Close panels on outside click ───────────────────────────────────────────
 document.addEventListener('click', e => {
-    if (!e.target.closest('.detail-panel') &&
-        !e.target.closest('.active-card') &&
-        !e.target.closest('.task-row') &&
-        !e.target.closest('.node')) {
+    // The event path is fixed when the click is dispatched, so it still knows
+    // the panel when the click re-rendered (and detached) the element it hit.
+    const path = e.composedPath();
+    const inside = sel => path.some(n => n instanceof Element && n.matches(sel));
+    if (!inside('.detail-panel, .active-card, .task-row, .tl-lane, .ar-card, .run-card, .tc-row, [data-open-run]') &&
+        document.getElementById('detail-panel').classList.contains('open')) {
         closeDetail();
     }
     if (!e.target.closest('.modal') && document.getElementById('modal').classList.contains('open') &&
@@ -1356,139 +1282,430 @@ document.addEventListener('keydown', e => {
 // ─── Pipeline Log tab ─────────────────────────────────────────────────────────
 let _feedTab = 'ws';
 
-// ─── Agent Service Runs ───────────────────────────────────────────────────────
-let serviceRuns = [];
-let selectedRunId = null;
+// ─── Agents timeline ──────────────────────────────────────────────────────────
+// Lanes come from /api/agents/timeline (one per run, each run once — the server
+// row and the agent service's mirror row are folded together server-side).
+// Agent-written strings are only ever set with textContent, or as markdown
+// through renderMarkdown().
+let tlRuns = [];
+let tlNow = null;
+let tlWindow = (() => { try { return localStorage.getItem('wk_agents_window') || '7d'; } catch (_) { return '7d'; } })();
+let tlTimer = null;
+let tlLoaded = false;
+let selectedRun = null, selectedStep = null;
+let runDetail = null;
+let previewDoc = null;           // {id, title, client, content, error}
+const docCache = new Map();
+let selectedRunId = null;        // Runs tab
+const ACTIVE = s => s === 'running' || s === 'pending';
+const TL = window.AgentTimeline;
 
+function el(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+        if (v == null || v === false) continue;
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v);
+        else e.setAttribute(k, v);
+    }
+    kids.flat().forEach(c => {
+        if (c == null || c === false) return;
+        e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    });
+    return e;
+}
+
+function setWindow(w) {
+    tlWindow = w;
+    try { localStorage.setItem('wk_agents_window', w); } catch (_) {}
+    document.querySelectorAll('#f-window button').forEach(b => b.classList.toggle('on', b.dataset.w === w));
+    loadTimeline();
+}
+
+async function loadTimeline() {
+    clearTimeout(tlTimer);
+    try {
+        const r = await fetch(`/api/agents/timeline?window=${encodeURIComponent(tlWindow)}`, { headers: authHeaders() });
+        if (r.ok) {
+            const d = await r.json();
+            tlRuns = d.runs || [];
+            tlNow = d.now;
+            tlLoaded = true;
+            updateTimelineFilters();
+            renderTimeline();
+            renderRunsSidebar();
+            if (_feedTab === 'runs') renderRunsTab();
+            refreshOpenRun();
+        }
+    } catch (_) { /* offline — keep what is on screen */ }
+    tlTimer = setTimeout(loadTimeline, tlRuns.some(x => ACTIVE(x.status)) ? 5000 : 30000);
+}
+
+function refreshOpenRun() {
+    if (selectedRun == null || !document.getElementById('detail-panel').classList.contains('open')) return;
+    const lane = tlRuns.find(x => x.id === selectedRun);
+    if (!lane) return;
+    if (!runDetail || runDetail.id !== lane.id || ACTIVE(lane.status) ||
+        runDetail.status !== lane.status || runDetail.step_count !== lane.step_count) {
+        loadRunDetail(lane.id, true);
+    }
+}
+
+function updateTimelineFilters() {
+    const fill = (id, values, allLabel) => {
+        const sel = document.getElementById(id);
+        const cur = sel.value;
+        sel.replaceChildren(el('option', { value: '' }, allLabel),
+            ...values.map(v => el('option', { value: v }, v)));
+        if (cur && !values.includes(cur)) sel.append(el('option', { value: cur }, cur));
+        sel.value = cur;
+    };
+    const clients = [...new Set(tlRuns.map(r => r.client || r.subject).filter(s => s && s !== 'org'))].sort();
+    fill('f-client', clients, 'All');
+    fill('f-type', [...new Set(tlRuns.map(r => r.agent_type))].sort(), 'All types');
+}
+
+function filteredRuns() {
+    const c = document.getElementById('f-client').value;
+    const t = document.getElementById('f-type').value;
+    const st = document.getElementById('f-status').value;
+    const pass = r => (!c || (r.client || r.subject) === c) && (!t || r.agent_type === t) && (!st || r.status === st);
+    const keep = new Map(tlRuns.filter(pass).map(r => [r.id, r]));
+    if (c) {
+        // a client's runs keep the runs that started them (a heartbeat, a monitor)
+        const byId = new Map(tlRuns.map(r => [r.id, r]));
+        [...keep.values()].forEach(r => {
+            let p = r.parent_id != null ? byId.get(r.parent_id) : null;
+            while (p && !keep.has(p.id)) { keep.set(p.id, p); p = p.parent_id != null ? byId.get(p.parent_id) : null; }
+        });
+    }
+    return tlRuns.filter(r => keep.has(r.id));
+}
+
+function applyTimelineFilter() { renderTimeline(); renderQueue(); }
+
+function renderTimeline() {
+    const canvas = document.getElementById('tl-canvas');
+    const runs = filteredRuns();
+    const live = runs.filter(r => r.status === 'running').length;
+    const steps = runs.reduce((n, r) => n + (r.step_count || 0), 0);
+    const docs = runs.reduce((n, r) => n + (r.docs || []).length, 0);
+    document.getElementById('tl-count').textContent =
+        `${runs.length} run${runs.length === 1 ? '' : 's'} · ${steps} steps · ${docs} docs` + (live ? ` · ${live} running` : '');
+    if (!tlLoaded) { canvas.replaceChildren(el('div', { class: 'tl-empty' }, 'Loading agent runs…')); return; }
+    if (!tlRuns.length) {
+        const w = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' }[tlWindow] || tlWindow;
+        canvas.replaceChildren(el('div', { class: 'tl-empty' },
+            el('b', {}, `No agent runs in the last ${w}.`), el('br'),
+            'A new client starts a summary and a news run; each shows up here as a lane, with its searches, ',
+            'pages and documents as steps. Use “+ Research” or add a client to start one.'));
+        return;
+    }
+    if (!runs.length) {
+        canvas.replaceChildren(el('div', { class: 'tl-empty' }, 'No runs match the filter.'));
+        return;
+    }
+    TL.render(canvas, runs, {
+        now: tlNow, selectedId: selectedRun, selectedStep,
+        onSelect: (id, step) => openRun(id, step),
+        onHover: showTip,
+    });
+}
+
+function showTip(text, e) {
+    const tip = document.getElementById('tl-tip');
+    if (!text) { tip.style.display = 'none'; return; }
+    tip.textContent = text;
+    tip.style.display = 'block';
+    const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+    const y = e.clientY + 16 + tip.offsetHeight > window.innerHeight ? e.clientY - tip.offsetHeight - 10 : e.clientY + 16;
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+}
+
+function buildLegend() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const icon = draw => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('width', 18); s.setAttribute('height', 10); draw(s); return s; };
+    const shape = (s, tag, attrs) => { const e = document.createElementNS(NS, tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); s.append(e); };
+    const items = [];
+    [['running', 'running'], ['done', 'done'], ['failed', 'failed'], ['pending', 'waiting'], ['cancelled', 'cancelled']].forEach(([st, label]) => {
+        items.push(el('span', { class: 'lg' }, icon(s => shape(s, 'line', { x1: 1, x2: 17, y1: 5, y2: 5, stroke: TL.STATUS_COLOR[st], 'stroke-width': 3,
+            'stroke-dasharray': st === 'running' ? '5 3' : st === 'pending' ? '1 3' : st === 'cancelled' ? '4 3' : '' })), label));
+    });
+    items.push(el('span', { style: 'color:var(--c-line2,#333)' }, '|'));
+    ['search', 'fetch', 'kb', 'spawn', 'action'].forEach(k => {
+        items.push(el('span', { class: 'lg' }, icon(s => k === 'spawn'
+            ? shape(s, 'circle', { cx: 9, cy: 5, r: 3.5, fill: 'none', stroke: TL.KIND_COLOR[k], 'stroke-width': 2 })
+            : shape(s, 'circle', { cx: 9, cy: 5, r: 3, fill: TL.KIND_COLOR[k] })), TL.KIND_LABEL[k]));
+    });
+    items.push(el('span', { class: 'lg' }, icon(s => shape(s, 'rect', { x: 5.5, y: 1.5, width: 7, height: 7, fill: TL.KIND_COLOR.write,
+        transform: 'rotate(45 9 5)' })), 'document written'));
+    items.push(el('span', { style: 'color:var(--c-line2,#333)' }, '|'));
+    items.push(el('span', { class: 'lg' }, icon(s => shape(s, 'path', { d: 'M3 0 L3 5 Q3 9 7 9 L17 9', fill: 'none', stroke: '#999', 'stroke-width': 1.5 })), 'started by'));
+    items.push(el('span', { class: 'lg' }, icon(s => shape(s, 'path', { d: 'M1 1 C9 1 9 9 17 9', fill: 'none', stroke: '#999', 'stroke-width': 1.5 })), 'built from (merge)'));
+    items.push(el('span', { class: 'lg' }, icon(s => shape(s, 'path', { d: 'M1 1 C9 1 9 9 17 9', fill: 'none', stroke: '#999', 'stroke-width': 1.5, 'stroke-dasharray': '3 2' })), 'inferred'));
+    document.getElementById('tl-legend').replaceChildren(...items);
+}
+
+// ── run detail panel ─────────────────────────────────────────────────────────
+function openRun(id, step = null) {
+    if (selectedRun !== id) { previewDoc = null; runDetail = runDetail && runDetail.id === id ? runDetail : null; }
+    selectedRun = id; selectedStep = step; selectedTaskId = null;
+    if (location.hash !== `#run=${id}`) history.replaceState(null, '', `#run=${id}`);
+    document.getElementById('detail-panel').classList.add('open');
+    document.body.classList.add('panel-open');
+    renderTimeline();
+    const lane = tlRuns.find(r => r.id === id);
+    if (lane || runDetail) renderRunPanel(lane || runDetail, runDetail && runDetail.id === id ? runDetail : null);
+    else document.getElementById('dp-body').replaceChildren(el('div', { class: 'tc-empty' }, 'Loading…'));
+    const s = (runDetail && runDetail.id === id ? runDetail : lane || {}).steps || [];
+    const st = s.find(x => x.i === step);
+    if (st && st.doc) openDoc(st.doc);
+    loadRunDetail(id, !!lane);
+}
+
+async function loadRunDetail(id, quiet) {
+    try {
+        const r = await fetch(`/api/agents/timeline/${id}`, { headers: authHeaders() });
+        if (!r.ok) throw new Error(r.status === 404 ? 'Run not found' : `HTTP ${r.status}`);
+        const d = await r.json();
+        if (selectedRun !== id) return;
+        runDetail = d.run;
+        renderRunPanel(tlRuns.find(x => x.id === id) || d.run, d.run);
+    } catch (e) {
+        if (!quiet && selectedRun === id)
+            document.getElementById('dp-body').replaceChildren(el('div', { class: 'rd-error' }, e.message));
+    }
+}
+
+function laneName(id) {
+    const l = tlRuns.find(r => r.id === id);
+    return l ? `${TL.typeLabel(l.agent_type)} · ${TL.subjectLabel(l)}` : `run #${id}`;
+}
+
+function runLink(id) {
+    return el('span', {}, el('a', { 'data-open-run': id, onclick: e => { e.preventDefault(); openRun(id); scrollLaneIntoView(id); } }, laneName(id)));
+}
+
+function field(label, ...content) {
+    return el('div', { class: 'df' }, el('div', { class: 'df-lbl' }, label), el('div', { class: 'df-val' }, ...content));
+}
+
+function renderRunPanel(lane, full) {
+    const run = Object.assign({}, lane, full ? { steps: full.steps, task: full.task, error: full.error, output: full.output, docs: full.docs } : {});
+    document.getElementById('dp-title').textContent = `${TL.typeLabel(run.agent_type)} · run #${run.id}`;
+    const body = document.getElementById('dp-body');
+    const scroller = document.getElementById('detail-panel');
+    const keepScroll = scroller.scrollTop;
+    const parts = [];
+
+    parts.push(field('Status',
+        el('span', { class: `rd-status st-${run.status}` }, run.status === 'pending' ? 'waiting' : run.status), ' ',
+        TL.fmtDur(run.duration_s), run.status === 'running' ? ' so far' : '',
+        ' · started ', TL.fmtWhen(Date.parse(run.created_at)),
+        run.trigger_type ? ` · ${run.trigger_type}` : ''));
+    parts.push(field('Subject', run.client
+        ? el('a', { class: 'rd-link', href: `/client/${encodeURIComponent(run.client)}` }, run.client)
+        : TL.subjectLabel(run)));
+
+    const lineage = [];
+    if (run.parent_id != null) lineage.push(field('Started by' + ((run.inferred || []).includes('parent') ? ' (inferred)' : ''),
+        el('div', { class: 'rd-links' }, runLink(run.parent_id))));
+    if ((run.merge_ids || []).length) lineage.push(field('Built from' + ((run.inferred || []).includes('merge') ? ' (inferred)' : ''),
+        el('div', { class: 'rd-links' }, run.merge_ids.map(runLink))));
+    if ((run.children || []).length) lineage.push(field(`Started (${run.children.length})`,
+        el('div', { class: 'rd-links' }, run.children.map(runLink))));
+    const feeds = tlRuns.filter(r => (r.merge_ids || []).includes(run.id)).map(r => r.id);
+    if (feeds.length) lineage.push(field('Fed into', el('div', { class: 'rd-links' }, feeds.map(runLink))));
+    parts.push(...lineage);
+
+    if (run.error) parts.push(field('Error', el('div', { class: 'rd-error' }, run.error)));
+    if (run.task) {
+        const pre = el('div', { class: 'rd-pre', title: 'Click to expand' }, run.task);
+        pre.addEventListener('click', () => pre.classList.toggle('open'));
+        parts.push(field('Task', pre));
+    }
+    const out = run.output || {};
+    if (Object.keys(out).length) {
+        parts.push(field('Output', el('dl', { class: 'rd-kv' },
+            Object.entries(out).flatMap(([k, v]) => [el('dt', {}, k.replace(/_/g, ' ')),
+                el('dd', {}, Array.isArray(v) ? v.join(', ') : (v === null ? '—' : String(v)))]))));
+    }
+
+    const docs = run.docs || [];
+    if (docs.length) {
+        parts.push(field(`Documents written (${docs.length})`, el('div', {}, docs.map(d =>
+            el('div', { class: 'rd-doc', onclick: () => openDoc(d) },
+                el('span', { class: 'rd-type' }, d.type || 'doc'),
+                el('span', { class: 'rd-doc-title' }, (d.title || '').replace(/ \[Pi\]$/, '')))))));
+    }
+    if (previewDoc) parts.push(docPreview());
+
+    const steps = run.steps || [];
+    const list = el('ul', { class: 'rd-steps' });
+    steps.forEach(s => {
+        const li = el('li', { class: 'rd-step' + (s.i === selectedStep ? ' sel' : ''), 'data-step': s.i },
+            el('span', { class: 'k', style: `background:${TL.KIND_COLOR[s.kind] || '#999'}` }),
+            el('span', { class: 't' }, s.doc ? 'document' : s.tool),
+            el('span', { class: 'l' }, s.doc ? s.doc.title : (s.label || '')),
+            el('span', { class: 'ts' }, s.ts ? new Date(s.ts).toLocaleTimeString([], { hour12: false }) : ''));
+        li.addEventListener('click', () => {
+            selectedStep = selectedStep === s.i ? null : s.i;
+            if (s.doc && selectedStep === s.i) openDoc(s.doc, true);
+            renderTimeline();
+            renderRunPanel(lane, full);
+        });
+        if (s.i === selectedStep) {
+            const det = el('div', { class: 'rd-step-detail' });
+            if (s.args && Object.keys(s.args).length) det.append(el('div', { class: 'df-lbl' }, 'Arguments'),
+                el('div', { class: 'rd-pre' }, JSON.stringify(s.args, null, 2)));
+            if (s.result) det.append(el('div', { class: 'df-lbl', style: 'margin-top:0.3rem' }, 'Result'),
+                el('div', { class: 'rd-pre' }, s.result));
+            if (!full) det.append(el('div', { class: 'tc-empty' }, 'Loading arguments…'));
+            if (s.child_run_id != null) det.append(el('div', { class: 'rd-links', style: 'margin-top:0.3rem' }, 'Started ', runLink(s.child_run_id)));
+            li.append(det);
+        }
+        list.append(li);
+    });
+    const label = `Steps (${run.step_count != null ? run.step_count : steps.length})` +
+        (run.steps_truncated && !full ? ` — ${run.steps_truncated} not shown` : '');
+    parts.push(field(label, steps.length ? list : el('div', { class: 'tc-empty' },
+        run.status === 'pending' ? 'Waiting for a free slot — other runs are ahead of this one.'
+            : run.status === 'running' ? 'Waiting for the first tool call…' : 'No tool calls recorded.')));
+
+    body.replaceChildren(...parts);
+    scroller.scrollTop = keepScroll;
+    const sel = list.querySelector('.rd-step.sel');
+    if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
+}
+
+function docPreview() {
+    const d = previewDoc;
+    const head = el('div', { style: 'display:flex;gap:0.5rem;align-items:baseline;margin-bottom:0.3rem' },
+        el('span', { class: 'rd-type' }, d.type || 'doc'),
+        el('span', { style: 'flex:1;color:var(--c-text,#ddd);font-size:0.74rem' }, (d.title || '').replace(/ \[Pi\]$/, '')),
+        d.client ? el('a', { class: 'rd-link', style: 'font-size:0.66rem', href: `/client/${encodeURIComponent(d.client)}#documents` }, 'client page →') : null,
+        el('a', { class: 'rd-link', style: 'font-size:0.8rem', title: 'Close', onclick: () => { previewDoc = null; refreshPanel(); } }, '×'));
+    const box = el('div', { class: 'rd-md' });
+    if (d.error) box.textContent = d.error;
+    else if (d.content == null) box.textContent = 'Loading…';
+    else box.innerHTML = renderMarkdown(d.content);     // sanitised (safe-markdown.js)
+    return el('div', { class: 'df', id: 'rd-doc-preview' }, head, box);
+}
+
+function refreshPanel() {
+    const lane = tlRuns.find(r => r.id === selectedRun) || runDetail;
+    if (lane) renderRunPanel(lane, runDetail && runDetail.id === selectedRun ? runDetail : null);
+}
+
+async function openDoc(doc, quiet) {
+    previewDoc = Object.assign({ content: null }, doc, docCache.get(doc.id) || {});
+    if (!quiet) refreshPanel();
+    if (docCache.has(doc.id)) { refreshPanel(); return; }
+    try {
+        const r = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, { headers: authHeaders() });
+        if (!r.ok) throw new Error(r.status === 404 ? 'This document no longer exists.' : `Could not load (HTTP ${r.status})`);
+        const d = await r.json();
+        docCache.set(doc.id, { content: d.content || '' });
+        if (previewDoc && previewDoc.id === doc.id) previewDoc.content = d.content || '';
+    } catch (e) {
+        if (previewDoc && previewDoc.id === doc.id) previewDoc.error = e.message;
+    }
+    refreshPanel();
+    const p = document.getElementById('rd-doc-preview');
+    if (p && p.scrollIntoView) p.scrollIntoView({ block: 'nearest' });
+}
+
+function scrollLaneIntoView(id) {
+    const g = document.querySelector(`#tl-canvas .tl-lane[data-run="${Number(id)}"]`);
+    if (g && g.scrollIntoView) g.scrollIntoView({ block: 'center', inline: 'nearest' });
+}
+
+// ── sidebar + Runs tab (same data) ───────────────────────────────────────────
 function tcToolClass(tool) {
     if (!tool) return '';
-    if (tool.includes('write')) return 'write';
+    if (tool.includes('write') || tool === 'document') return 'write';
     if (tool.includes('search')) return 'search';
     if (tool.includes('fetch')) return 'fetch';
     return '';
 }
 
+// Cron tab helpers (heartbeat last-run rows carry raw tool calls)
 function tcLabel(tc) {
     const args = tc.args || tc.arguments || {};
-    if (args.query)        return args.query.slice(0, 80);
-    if (args.url)          { try { const u = new URL(args.url); return (u.hostname + u.pathname).slice(0, 80); } catch(_) { return args.url.slice(0, 80); } }
-    if (args.title)        return `${args.type ? '['+args.type+'] ' : ''}${args.title.slice(0, 70)}`;
-    if (args.partial_name) return args.partial_name.slice(0, 80);
-    if (args.name)         return args.name.slice(0, 80);
-    if (tc.result && typeof tc.result === 'object') {
-        if (tc.result.count !== undefined) return `${tc.result.count} result${tc.result.count !== 1 ? 's' : ''}`;
-        if (Array.isArray(tc.result)) return `[${tc.result.length} items]`;
-        return JSON.stringify(tc.result).slice(0, 60);
-    }
-    return tc.result ? String(tc.result).slice(0, 60) : '';
+    if (args.query)        return String(args.query).slice(0, 80);
+    if (args.url)          { try { const u = new URL(args.url); return (u.hostname + u.pathname).slice(0, 80); } catch(_) { return String(args.url).slice(0, 80); } }
+    if (args.title)        return `${args.type ? '['+args.type+'] ' : ''}${String(args.title).slice(0, 70)}`;
+    if (args.partial_name) return String(args.partial_name).slice(0, 80);
+    if (args.name)         return String(args.name).slice(0, 80);
+    return tc.result ? String(typeof tc.result === 'object' ? JSON.stringify(tc.result) : tc.result).slice(0, 60) : '';
 }
 
 function elapsedStr(createdAt, completedAt) {
     if (!createdAt) return '';
-    const start = new Date(createdAt);
-    const end = completedAt ? new Date(completedAt) : new Date();
-    const secs = Math.round((end - start) / 1000);
-    if (secs < 60) return `${secs}s`;
-    return `${Math.floor(secs/60)}m ${secs%60}s`;
+    const secs = Math.round(((completedAt ? new Date(completedAt) : new Date()) - new Date(createdAt)) / 1000);
+    return TL.fmtDur(secs);
 }
 
-function renderRunsSidebar(runs) {
-    const el = document.getElementById('ar-cards');
-    const active = runs.filter(r => r.status === 'running' || r.status === 'pending');
-    const recent = runs.slice(0, 3);
-    const show = active.length ? active : recent;
-    if (!show.length) {
-        el.innerHTML = '<div style="color:var(--c-line2, #333);font-size:0.7rem">No recent runs</div>';
-        return;
-    }
-    el.innerHTML = show.map(r => {
-        const isPi = r.agent_type === 'pi';
-        const subject = (r.task || '').replace(/^Research:\s*/i, '').slice(0, 38);
-        const tc = Array.isArray(r.tool_calls) ? r.tool_calls.length : 0;
-        const elapsed = elapsedStr(r.created_at, r.completed_at);
-        const statusCol = { running:'#569cd6', done:'#4ec9b0', failed:'#f14c4c', pending:'#666' }[r.status] || '#666';
-        return `<div class="ar-card ${isPi ? 'pi-card' : ''}" onclick="selectRun(${r.id}); switchFeedTab('runs')">
-            <div class="ar-subject">${esc(subject)}</div>
-            <div class="ar-meta" style="color:${statusCol}">${r.status === 'pending' ? 'waiting for a free slot' : `${r.status} · ${tc} calls`} · ${elapsed}</div>
-        </div>`;
-    }).join('');
+function renderRunsSidebar() {
+    const box = document.getElementById('ar-cards');
+    const active = tlRuns.filter(r => ACTIVE(r.status));
+    const show = active.length ? active : tlRuns.slice(0, 3);
+    const cards = show.map(r => {
+        const col = TL.STATUS_COLOR[r.status] || '#666';
+        const card = el('div', { class: 'ar-card' + (r.status === 'running' ? ' pi-card' : ''), style: `border-left-color:${col}` },
+            el('div', { class: 'ar-subject' }, `${TL.typeLabel(r.agent_type)} · ${TL.subjectLabel(r)}`),
+            el('div', { class: 'ar-meta', style: `color:${col}` },
+                r.status === 'pending' ? 'waiting for a free slot' : `${r.status} · ${r.step_count || 0} steps · ${TL.fmtDur(r.duration_s)}`));
+        card.addEventListener('click', () => { openRun(r.id); scrollLaneIntoView(r.id); });
+        return card;
+    });
+    if (!active.length) cards.unshift(el('div', { style: 'color:var(--c-faint,#555);font-size:0.68rem;margin-bottom:0.35rem' },
+        tlRuns.length ? 'No agent running. Latest:' : 'No agent runs yet.'));
+    box.replaceChildren(...cards);
 }
 
-function renderRunsList(runs) {
-    const el = document.getElementById('run-list');
-    if (!runs.length) {
-        el.innerHTML = '<div class="tc-empty">No Pi runs yet. Trigger research to start one.</div>';
-        return;
-    }
-    el.innerHTML = runs.map(r => {
-        const subject = (r.task || '').replace(/^Research:\s*/i, '').slice(0, 42);
-        const tc = Array.isArray(r.tool_calls) ? r.tool_calls.length : 0;
-        const elapsed = elapsedStr(r.created_at, r.completed_at);
-        const statusCol = { running:'#569cd6', done:'#4ec9b0', failed:'#f14c4c', pending:'#666' }[r.status] || '#666';
-        const sel = r.id === selectedRunId ? ' selected' : '';
-        return `<div class="run-card${sel}" onclick="selectRun(${r.id})">
-            <div class="run-card-head">
-                <span class="run-badge ${esc(r.agent_type)}">${esc(r.agent_type)}</span>
-                <span class="run-subject">${esc(subject)}</span>
-                <span class="run-status" style="color:${statusCol}">${r.status}</span>
-                <button onclick="event.stopPropagation();showRunDetail(${r.id})" style="margin-left:auto;background:none;border:1px solid #2a3a2a;color:var(--c-accent, #4ec9b0);border-radius:3px;padding:0.08rem 0.35rem;font-size:0.58rem;cursor:pointer;flex-shrink:0">detail</button>
-            </div>
-            <div class="run-meta">${tc} calls · ${elapsed} · ${r.trigger_type || ''}</div>
-        </div>`;
-    }).join('');
+function renderRunsTab() {
+    const list = document.getElementById('run-list');
+    if (!tlRuns.length) { list.replaceChildren(el('div', { class: 'tc-empty' }, 'No runs in this window.')); renderTcStream(null); return; }
+    list.replaceChildren(...tlRuns.slice(0, 40).map(r => {
+        const col = TL.STATUS_COLOR[r.status] || '#666';
+        const card = el('div', { class: 'run-card' + (r.id === selectedRunId ? ' selected' : '') },
+            el('div', { class: 'run-card-head' },
+                el('span', { class: 'run-badge' }, TL.typeLabel(r.agent_type)),
+                el('span', { class: 'run-subject' }, TL.subjectLabel(r)),
+                el('span', { class: 'run-status', style: `color:${col}` }, r.status),
+                el('button', { class: 'btn btn-xs', 'data-open-run': r.id, onclick: e => { e.stopPropagation(); openRun(r.id); scrollLaneIntoView(r.id); } }, 'detail')),
+            el('div', { class: 'run-meta' }, `${r.step_count || 0} steps · ${TL.fmtDur(r.duration_s)} · ${r.trigger_type || ''}`));
+        card.addEventListener('click', () => { selectedRunId = r.id; renderRunsTab(); });
+        return card;
+    }));
+    renderTcStream(tlRuns.find(r => r.id === selectedRunId) || null);
 }
 
 function renderTcStream(run) {
-    const el = document.getElementById('tc-stream');
-    if (!run) {
-        el.innerHTML = '<div class="tc-empty">Select a run above to see its tool call stream.</div>';
+    const box = document.getElementById('tc-stream');
+    if (!run) { box.replaceChildren(el('div', { class: 'tc-empty' }, 'Select a run above to see its steps.')); return; }
+    const steps = run.steps || [];
+    if (!steps.length) {
+        box.replaceChildren(el('div', { class: 'tc-empty' }, run.status === 'pending' ? 'Waiting for a free slot.'
+            : run.status === 'running' ? 'Waiting for the first tool call…' : 'No tool calls recorded.'));
         return;
     }
-    const tcs = Array.isArray(run.tool_calls) ? run.tool_calls : [];
-    if (!tcs.length) {
-        el.innerHTML = `<div class="tc-empty">${run.status === 'pending' ? 'Waiting for a free slot — other runs are ahead of this one.' : run.status === 'running' ? 'Waiting for first tool call…' : 'No tool calls recorded.'}</div>`;
-        return;
-    }
-    el.innerHTML = tcs.map(tc => {
-        const cls = tcToolClass(tc.tool);
-        const label = tcLabel(tc);
-        const ts = tc.ts ? new Date(tc.ts).toLocaleTimeString('en', {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}) : '';
-        return `<div class="tc-row">
-            <span class="tc-tool ${cls}">${esc(tc.tool || '')}</span>
-            <span class="tc-label">${esc(label)}</span>
-            <span class="tc-ts">${ts}</span>
-        </div>`;
-    }).join('');
-    // Auto-scroll to bottom for running runs
-    if (run.status === 'running') el.scrollTop = el.scrollHeight;
+    box.replaceChildren(...steps.map(s => {
+        const row = el('div', { class: 'tc-row', style: 'cursor:pointer' },
+            el('span', { class: 'tc-tool ' + tcToolClass(s.tool) }, s.doc ? 'document' : s.tool),
+            el('span', { class: 'tc-label' }, s.doc ? s.doc.title : (s.label || '')),
+            el('span', { class: 'tc-ts' }, s.ts ? new Date(s.ts).toLocaleTimeString('en', { hour12: false }) : ''));
+        row.addEventListener('click', () => openRun(run.id, s.i));
+        return row;
+    }));
+    if (run.status === 'running') box.scrollTop = box.scrollHeight;
 }
 
-function selectRun(runId) {
-    selectedRunId = runId;
-    renderRunsList(serviceRuns);
-    const run = serviceRuns.find(r => r.id === runId);
-    renderTcStream(run || null);
-}
-
-async function loadServiceRuns() {
-    try {
-        const r = await fetch('/api/agents/service-runs', { headers: authHeaders() });
-        if (!r.ok) return;
-        const data = await r.json();
-        serviceRuns = data.runs || [];
-        renderRunsSidebar(serviceRuns);
-        if (_feedTab === 'runs') {
-            renderRunsList(serviceRuns);
-            const run = serviceRuns.find(r => r.id === selectedRunId);
-            if (run) renderTcStream(run);
-        }
-        // Auto-select most recent running run if none selected
-        if (!selectedRunId) {
-            const running = serviceRuns.find(r => r.status === 'running');
-            if (running) selectedRunId = running.id;
-        }
-    } catch (e) { /* ignore */ }
-}
+// kept for the Cron tab's "View full run" button
+function showRunDetail(runId) { openRun(runId); scrollLaneIntoView(runId); }
 
 function switchFeedTab(tab) {
     _feedTab = tab;
@@ -1505,7 +1722,7 @@ function switchFeedTab(tab) {
     document.getElementById('logRefreshBtn').style.display   = tab === 'log'  ? 'inline-block' : 'none';
     document.getElementById('feed-count').style.display      = tab === 'ws'   ? 'inline' : 'none';
     if (tab === 'log')  refreshLog();
-    if (tab === 'runs') { renderRunsList(serviceRuns); const run = serviceRuns.find(r => r.id === selectedRunId); renderTcStream(run || null); }
+    if (tab === 'runs') renderRunsTab();
     if (tab === 'cron') loadCronJobs();
     if (tab === 'auto') loadAutonomy();
 }
@@ -1722,201 +1939,6 @@ function renderCronDetail(hbId, run) {
         ${run ? `<button onclick="event.stopPropagation();showRunDetail(${run.id})" style="margin-top:0.5rem;background:none;border:1px solid #2a3a2a;color:var(--c-accent, #4ec9b0);border-radius:3px;padding:0.15rem 0.5rem;font-size:0.64rem;cursor:pointer">View full run ↗</button>` : ''}`;
 }
 
-async function showRunDetail(runId) {
-    document.getElementById('detail-panel').classList.add('open');
-    document.getElementById('dp-title').textContent = 'Run Detail';
-    document.getElementById('dp-body').innerHTML =
-        '<div style="color:var(--c-faint2, #444);font-size:0.75rem;padding:0.5rem">Loading…</div>';
-    try {
-        const [runRes, docsRes] = await Promise.all([
-            fetch(`/api/agents/tasks/${runId}`, { headers: authHeaders() }),
-            fetch(`/api/agents/tasks/${runId}/docs`, { headers: authHeaders() }),
-        ]);
-        const run = runRes.ok ? await runRes.json() : null;
-        const docsData = docsRes.ok ? await docsRes.json() : { docs: [] };
-        if (!run) throw new Error('Run not found');
-        renderRunDetail(run, docsData.docs || []);
-    } catch (e) {
-        document.getElementById('dp-body').innerHTML =
-            `<div style="color:var(--c-red, #f14c4c);padding:0.5rem;font-size:0.75rem">${esc(e.message)}</div>`;
-    }
-}
-
-function renderRunDetail(run, docs) {
-    const tcs = (() => {
-        let arr = run.tool_calls;
-        if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch(_) { arr = []; } }
-        return Array.isArray(arr) ? arr : [];
-    })();
-    const output = (() => {
-        let o = run.output;
-        if (typeof o === 'string') { try { o = JSON.parse(o); } catch(_) { o = {}; } }
-        return o && typeof o === 'object' ? o : {};
-    })();
-
-    const statusCol = { running:'#569cd6', done:'#4ec9b0', failed:'#f14c4c', pending:'#666' }[run.status] || '#666';
-    const elapsed = elapsedStr(run.created_at, run.completed_at);
-
-    // PHASE20: suspect — focus_osint branch may be unused if no agents generate this type; verify before removing
-    // ── focus_osint orchestrator: show triggered child runs ──────────────────
-    if (run.agent_type === 'focus_osint') {
-        const triggered = output.triggered || [];
-        const childHtml = triggered.length ? triggered.map(t => {
-            const hasErr = !!t.error;
-            return `<div style="padding:0.25rem 0;border-bottom:1px solid var(--c-bg2, #1a1a1a);font-size:0.72rem;
-                                display:flex;justify-content:space-between;align-items:center">
-                <span style="color:${hasErr ? '#f14c4c' : '#ccc'}">${esc(t.name)}</span>
-                ${t.run_id ? `<button onclick="event.stopPropagation();showRunDetail(${t.run_id})"
-                    style="background:none;border:1px solid #2a3a2a;color:var(--c-accent, #4ec9b0);border-radius:3px;
-                           padding:0.08rem 0.35rem;font-size:0.6rem;cursor:pointer">
-                    ${hasErr ? '✗ error' : '→ view run'}
-                </button>` : ''}
-            </div>`;
-        }).join('') : null;
-
-        const section = (title, count, html) => `
-            <div style="margin-bottom:0.75rem">
-                <div style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.08em;color:var(--c-faint2, #444);margin-bottom:0.3rem">
-                    ${esc(title)} <span style="color:var(--c-faint, #555)">(${count})</span>
-                </div>
-                ${html || '<div style="color:var(--c-line2, #333);font-size:0.7rem;padding:0.2rem 0">—</div>'}
-            </div>`;
-
-        document.getElementById('dp-title').textContent = `focus osint #${run.id}`;
-        document.getElementById('dp-body').innerHTML = `
-            <div class="df">
-                <div class="df-lbl">Status · Elapsed</div>
-                <div class="df-val"><span style="color:${statusCol}">${esc(run.status)}</span> · ${elapsed}</div>
-            </div>
-            <div class="df">
-                <div class="df-lbl">Trigger</div>
-                <div class="df-val">${esc(run.trigger_type||'')} · ${new Date(run.created_at).toLocaleString()}</div>
-            </div>
-            <hr style="border:none;border-top:1px solid var(--c-linefaint, #222);margin:0.5rem 0">
-            ${section('Focus clients triggered', triggered.length, childHtml)}
-            <div style="font-size:0.65rem;color:var(--c-faint2, #444);margin-top:0.5rem">Click "view run" to see searches, pages fetched, and findings for each client.</div>`;
-        return;
-    }
-
-    const searches    = tcs.filter(t => t.tool === 'web_search' || t.tool === 'search_kb');
-    const fetches     = tcs.filter(t => t.tool === 'fetch_page' || t.tool === 'fetch_page_browser');
-    const writes      = tcs.filter(t => t.tool === 'write_document');
-    const others      = tcs.filter(t => !['web_search','search_kb','fetch_page','fetch_page_browser','write_document'].includes(t.tool));
-
-    const docTypeColors = { research:'#569cd6', osint:'#9cdcfe', finding:'#4ec9b0', signal:'#4ec9b0', meeting:'#ce9178', note:'#888', summary:'#c586c0' };
-
-    const section = (title, count, html, collapsed = false) => `
-        <div style="margin-bottom:0.75rem">
-            <div style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.08em;color:var(--c-faint2, #444);margin-bottom:0.3rem">
-                ${esc(title)} <span style="color:var(--c-faint, #555)">(${count})</span>
-            </div>
-            ${html || '<div style="color:var(--c-line2, #333);font-size:0.7rem;padding:0.2rem 0">—</div>'}
-        </div>`;
-
-    const searchHtml = searches.length ? searches.map(t => {
-        const tArgs = t.args || t.arguments || {};
-        const q = tArgs.query || tArgs.q || '';
-        const ts = t.ts ? new Date(t.ts).toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}) : '';
-        return `<div style="padding:0.18rem 0;border-bottom:1px solid var(--c-bg2, #1a1a1a);font-size:0.7rem">
-            <span style="color:var(--c-text2, #ccc)">${esc(String(q).slice(0,120))}</span>
-            <span style="color:var(--c-line2, #333);float:right;font-size:0.6rem">${ts}</span>
-        </div>`;
-    }).join('') : null;
-
-    const fetchHtml = fetches.length ? `
-        <div style="max-height:120px;overflow-y:auto">
-        ${fetches.map(t => {
-            const tArgs = t.args || t.arguments || {};
-            const urlStr = tArgs.url || '';
-            let display = urlStr;
-            try { const u = new URL(urlStr); display = u.hostname + u.pathname.slice(0, 50); } catch(_){}
-            const ts = t.ts ? new Date(t.ts).toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}) : '';
-            return `<div style="padding:0.18rem 0;border-bottom:1px solid var(--c-bg2, #1a1a1a);font-size:0.68rem;color:var(--c-muted, #888)">
-                <span>${esc(display)}</span>
-                <span style="color:var(--c-line2, #333);float:right;font-size:0.6rem">${ts}</span>
-            </div>`;
-        }).join('')}
-        </div>` : null;
-
-    // Merge write_document tool calls with actual DB docs
-    const docTitles = new Set();
-    let docsHtml = '';
-    // DB docs (have actual IDs)
-    if (docs.length) {
-        docsHtml = docs.map(d => {
-            docTitles.add(d.title);
-            const col = docTypeColors[d.type] || '#888';
-            const dmeta = (typeof d.metadata === 'string' ? JSON.parse(d.metadata || '{}') : d.metadata) || {};
-            const subject = dmeta.subject || '';
-            const srcUrl = dmeta.source_url || '';
-            return `<div style="padding:0.25rem 0;border-bottom:1px solid var(--c-bg2, #1a1a1a);font-size:0.7rem">
-                <div style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap">
-                    <span style="background:#1a1a2a;color:${col};padding:0.05rem 0.3rem;border-radius:3px;font-size:0.58rem;flex-shrink:0">${esc(d.type)}</span>
-                    <span style="color:var(--c-text2, #ccc);flex:1;min-width:0">${esc(d.title)}</span>
-                    ${srcUrl ? `<a href="${esc(srcUrl)}" target="_blank" rel="noopener"
-                        style="color:var(--c-blue, #569cd6);font-size:0.6rem;text-decoration:none;flex-shrink:0;white-space:nowrap"
-                        title="${esc(srcUrl)}">↗ source</a>` : ''}
-                </div>
-                ${subject ? `<div style="color:var(--c-faint2, #444);font-size:0.6rem;margin-top:0.1rem">${esc(subject)}</div>` : ''}
-            </div>`;
-        }).join('');
-    }
-    // Tool-call writes not yet in DB (or not linked)
-    writes.forEach(t => {
-        const wArgs = t.args || t.arguments || {};
-        const title = wArgs.title || '';
-        if (title && !docTitles.has(title)) {
-            const type = wArgs.type || '';
-            const col = docTypeColors[type] || '#888';
-            const srcUrl = wArgs.source_url || '';
-            docsHtml += `<div style="padding:0.25rem 0;border-bottom:1px solid var(--c-bg2, #1a1a1a);font-size:0.7rem">
-                <div style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap">
-                    <span style="background:#1a1a2a;color:${col};padding:0.05rem 0.3rem;border-radius:3px;font-size:0.58rem;flex-shrink:0">${esc(type)}</span>
-                    <span style="color:var(--c-text3, #aaa);flex:1;min-width:0">${esc(title)}</span>
-                    ${srcUrl ? `<a href="${esc(srcUrl)}" target="_blank" rel="noopener"
-                        style="color:var(--c-blue, #569cd6);font-size:0.6rem;text-decoration:none;flex-shrink:0;white-space:nowrap"
-                        title="${esc(srcUrl)}">↗ source</a>` : ''}
-                </div>
-            </div>`;
-        }
-    });
-    const totalDocs = docs.length + writes.filter(t => { const a = t.args || t.arguments || {}; return a.title && !docTitles.has(a.title); }).length;
-
-    const othersHtml = others.length ? `
-        <div style="max-height:100px;overflow-y:auto">
-        ${others.map(t => {
-            const cls = tcToolClass(t.tool);
-            const label = tcLabel(t);
-            return `<div class="tc-row"><span class="tc-tool ${cls}">${esc(t.tool||'')}</span><span class="tc-label">${esc(label)}</span></div>`;
-        }).join('')}
-        </div>` : null;
-
-    const outputKeys = Object.keys(output).filter(k => k !== 'service_run_id');
-    const outputHtml = outputKeys.length ? `<pre style="font-size:0.62rem;color:var(--c-muted, #888);background:#0d0d0d;padding:0.3rem 0.5rem;border-radius:3px;overflow-x:auto;white-space:pre-wrap">${esc(JSON.stringify(Object.fromEntries(outputKeys.map(k=>[k,output[k]])), null, 2))}</pre>` : '';
-
-    document.getElementById('dp-title').textContent = `${run.agent_type} run #${run.id}`;
-    document.getElementById('dp-body').innerHTML = `
-        <div class="df">
-            <div class="df-lbl">Status · Elapsed</div>
-            <div class="df-val"><span style="color:${statusCol}">${esc(run.status)}</span> · ${elapsed}</div>
-        </div>
-        <div class="df">
-            <div class="df-lbl">Trigger · Type</div>
-            <div class="df-val">${esc(run.trigger_type||'')} · ${esc(run.agent_type||'')}</div>
-        </div>
-        <div class="df">
-            <div class="df-lbl">Task</div>
-            <div class="df-val" style="color:var(--c-muted, #888);font-size:0.7rem">${esc((run.task||'').slice(0,200))}</div>
-        </div>
-        ${outputHtml ? `<div class="df"><div class="df-lbl">Output</div><div class="df-val">${outputHtml}</div></div>` : ''}
-        ${run.error ? `<div class="df"><div class="df-lbl">Error</div><div class="df-val" style="color:var(--c-red, #f14c4c);font-size:0.7rem">${esc(run.error.slice(0,300))}</div></div>` : ''}
-        <hr style="border:none;border-top:1px solid var(--c-linefaint, #222);margin:0.5rem 0">
-        ${section('Searches', searches.length, searchHtml)}
-        ${section('Pages fetched', fetches.length, fetchHtml)}
-        ${section('Documents written', totalDocs, docsHtml || '<div style="color:var(--c-line2, #333);font-size:0.7rem;padding:0.2rem 0">None</div>')}
-        ${section('Other tool calls', others.length, othersHtml)}`;
-}
-
 async function runCronNow(hbId, btn) {
     btn.disabled = true;
     btn.textContent = '…';
@@ -1940,7 +1962,7 @@ async function runCronNow(hbId, btn) {
 setInterval(() => { if (_feedTab === 'cron') loadCronJobs(); }, 60000);
 
 async function refreshLog() {
-    const subject = currentSubjectFilter || undefined;
+    const subject = document.getElementById('f-client').value || undefined;
     const url = subject
         ? `/api/research/log?n=200&subject=${encodeURIComponent(subject)}`
         : '/api/research/log?n=200';
@@ -1960,11 +1982,11 @@ function renderLog(entries) {
         const lc = levelColour[e.level] || '#888';
         const cc = compColour[e.component] || '#888';
         return `<div style="padding:0.2rem 0.6rem;border-bottom:1px solid #161616;line-height:1.4">
-            <span style="color:var(--c-faint2, #444);font-size:0.6rem">${e.ts}</span>
-            <span style="color:${cc};font-size:0.6rem;margin:0 0.3rem">[${e.component}]</span>
-            <span style="color:var(--c-muted2, #777);font-size:0.6rem">${escHtml(e.subject)}</span><br>
-            <span style="color:${lc}">${escHtml(e.message)}</span>
-            ${e.detail ? `<div style="color:var(--c-faint, #555);font-size:0.6rem;margin-top:0.1rem;word-break:break-all">${escHtml(e.detail.slice(0,200))}</div>` : ''}
+            <span style="color:var(--c-faint2, #444);font-size:0.6rem">${esc(e.ts)}</span>
+            <span style="color:${cc};font-size:0.6rem;margin:0 0.3rem">[${esc(e.component)}]</span>
+            <span style="color:var(--c-muted2, #777);font-size:0.6rem">${esc(e.subject)}</span><br>
+            <span style="color:${lc}">${esc(e.message)}</span>
+            ${e.detail ? `<div style="color:var(--c-faint, #555);font-size:0.6rem;margin-top:0.1rem;word-break:break-all">${esc(e.detail.slice(0,200))}</div>` : ''}
         </div>`;
     }).join('') || '<div style="color:var(--c-faint2, #444);padding:0.5rem 0.6rem;font-size:0.68rem">No log entries yet</div>';
 }
@@ -1972,20 +1994,25 @@ function renderLog(entries) {
 // Auto-refresh log every 5s when that tab is active
 setInterval(() => { if (_feedTab === 'log') refreshLog(); }, 5000);
 
-// Poll service runs every 5s (faster when a run is active)
-setInterval(() => {
-    const hasRunning = serviceRuns.some(r => r.status === 'running' || r.status === 'pending');
-    if (hasRunning || _feedTab === 'runs') loadServiceRuns();
-}, 5000);
-
 // ─── Kick off ─────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
     initNavbar({ active: 'agents' });
-    initGraph();
+    buildLegend();
+    document.querySelectorAll('#f-window button').forEach(b => b.classList.toggle('on', b.dataset.w === tlWindow));
+    renderTimeline();
     connect();
     initAuth();
     setInterval(refreshAll, 15000);
-    setTimeout(loadServiceRuns, 1500); // initial load after auth settles
+    loadTimeline().then(() => {
+        const m = location.hash.match(/^#run=(\d+)(?:&step=(\d+))?/);
+        if (m) { openRun(Number(m[1]), m[2] != null ? Number(m[2]) : null); scrollLaneIntoView(Number(m[1])); }
+    });
+    window.addEventListener('hashchange', () => {
+        const m = location.hash.match(/^#run=(\d+)/);
+        if (m && Number(m[1]) !== selectedRun) { openRun(Number(m[1])); scrollLaneIntoView(Number(m[1])); }
+    });
+    let rz = null;
+    new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(renderTimeline, 80); }).observe(document.getElementById('tl-wrapper'));
 });
 </script>
 </body>

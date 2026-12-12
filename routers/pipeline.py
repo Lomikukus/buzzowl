@@ -2373,6 +2373,8 @@ async def _run_heartbeat_job(hb_id: int, org_id: int, agent_type: str, task: str
         run_id = await db_module.create_agent_run(
             org_id=org_id, agent_type=agent_type, task=task, trigger_type="heartbeat",
         )
+        import run_lineage
+        run_lineage.set_current(run_id)   # runs fired below record this job as parent (own task)
         backend = context.config.get("agent_service_backend", "python")
 
         if agent_type == "monitor" and backend in ("pi", "hermes", "split"):

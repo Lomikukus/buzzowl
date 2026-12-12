@@ -479,6 +479,8 @@ export function buildTools(
             subject: p.subject,
             task: p.task ?? '',
             org_id: orgId,
+            // this run, so the Agents timeline shows the child branching off it
+            ...(agentRunId > 0 ? { parent_service_run_id: agentRunId } : {}),
             provider: config.defaultProvider,
             brain: config.defaultBrain,  // legacy field, kept for older servers
             model: config.defaultModel,

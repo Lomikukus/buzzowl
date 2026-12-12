@@ -23,6 +23,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 import llm
+import run_lineage
 from routers.auth import _limit
 
 from context import DB_AVAILABLE, config, console, db_module, cache_get, cache_set
@@ -356,6 +357,28 @@ async def _watch_agent_service_run(
 ) -> None:
     """Background: poll agent service until terminal, then update agent_runs row.
 
+    While it watches, the run is the current run (run_lineage), so runs
+    started from here (contact extraction) record it as their parent. Callers
+    also await this inline, hence the reset on the way out.
+    """
+    if subject and DB_AVAILABLE:
+        try:
+            await db_module.set_agent_run_subject(db_run_id, subject)
+        except Exception:
+            pass        # a label, never worth failing the watch for
+    token = run_lineage.set_current(db_run_id)
+    try:
+        await _watch_agent_service_run_inner(db_run_id, svc_url, svc_run_id, subject, retries_left)
+    finally:
+        run_lineage.reset(token)
+
+
+async def _watch_agent_service_run_inner(
+    db_run_id: int, svc_url: str, svc_run_id: int,
+    subject: Optional[str] = None, retries_left: int = 1,
+) -> None:
+    """Poll the agent service until the run is terminal, then update its row.
+
     Stops early if the callback endpoint already marked the run terminal. If the
     service restarts mid-run (poll returns 404 — run gone from its memory), the
     run is recovered via _recover_orphaned_run (re-fired once) when `subject` is
@@ -492,6 +515,7 @@ async def _run_agent_background(
     run_id: int, org_id: int, agent_type: str, task: str,
     client_name: str, sample_size: Optional[int] = None,
 ) -> None:
+    run_lineage.set_current(run_id)     # own task: follow-ups record this run as parent
     try:
         from agents.runner import run_agent
         await run_agent(run_id, org_id, agent_type, task,
@@ -521,7 +545,7 @@ async def _trigger_contact_extraction(enrichment_task: str, org_id: int, company
         cx_run_id = await db_module.create_agent_run(
             org_id=org_id, agent_type="contact_extraction",
             task=f"Extract contacts from recent research findings for {company}.",
-            trigger_type="event_hook",
+            trigger_type="event_hook", subject=company,
         )
         cx_svc_url, cx_svc_run_id = await _fire_agent_service(
             subject=company, org_id=org_id,
@@ -593,19 +617,24 @@ async def list_agent_run_history(user: dict = Depends(current_user)):
 
 @router.get("/api/agents/service-runs")
 async def list_service_runs(user: dict = Depends(current_user)):
-    """Return recent Pi/Hermes agent_runs with full tool_calls for the dashboard."""
+    """Recent agent runs with their tool calls, each run once.
+
+    Used to require output.service_run_id, which hid every run the agent
+    service never acknowledged (failed to start, Python agent loop, imported)
+    and showed nothing at all on installs without the agent service."""
     if not DB_AVAILABLE or not db_module._pool:
         return {"runs": []}
     async with db_module._pool.acquire() as conn:
         rows = await conn.fetch(
-            """
-            SELECT id, agent_type, status, task, trigger_type,
-                   created_at, completed_at, error,
-                   tool_calls, output
-            FROM agent_runs
-            WHERE org_id = $1
-              AND output ? 'service_run_id'
-            ORDER BY created_at DESC
+            f"""
+            SELECT r.id, r.agent_type, r.status, r.task, r.trigger_type,
+                   r.created_at, r.completed_at, r.error,
+                   r.tool_calls, r.output
+            FROM agent_runs r
+            WHERE r.org_id = $1
+              AND r.agent_type <> 'autonomy_review'
+              AND {db_module._NOT_MIRROR_RUN}
+            ORDER BY r.created_at DESC
             LIMIT 20
             """,
             user["org_id"],
@@ -625,6 +654,42 @@ async def list_service_runs(user: dict = Depends(current_user)):
         d["completed_at"] = str(d["completed_at"]) if d.get("completed_at") else None
         runs.append(d)
     return {"runs": runs}
+
+
+_TIMELINE_WINDOWS = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}
+
+
+@router.get("/api/agents/timeline")
+async def agents_timeline(window: str = "7d", limit: int = 200, user: dict = Depends(current_user)):
+    """Lanes for the Agents timeline: every run of the caller's org started in
+    the window (or still running), once each, with its steps (tool calls,
+    queue tasks, documents written) and its parent / merge links."""
+    import agent_timeline
+    hours = _TIMELINE_WINDOWS.get(window)
+    if hours is None:
+        raise HTTPException(status_code=400, detail="window must be 24h, 7d or 30d")
+    now = datetime.now(timezone.utc)
+    if not DB_AVAILABLE:
+        return {"runs": [], "now": now.isoformat(), "window": window}
+    from datetime import timedelta
+    data = await db_module.list_timeline_runs(
+        user["org_id"], now - timedelta(hours=hours), limit=max(1, min(limit, 500)))
+    return {"runs": agent_timeline.assemble_timeline(data, now=now),
+            "now": now.isoformat(), "window": window}
+
+
+@router.get("/api/agents/timeline/{run_id}")
+async def agents_timeline_run(run_id: int, user: dict = Depends(current_user)):
+    """One lane with every step in full (arguments, results) for the detail panel."""
+    import agent_timeline
+    if not DB_AVAILABLE:
+        raise HTTPException(status_code=503, detail="DB unavailable")
+    now = datetime.now(timezone.utc)
+    data = await db_module.list_timeline_runs(user["org_id"], now, run_ids=[run_id])
+    lanes = [l for l in agent_timeline.assemble_timeline(data, now=now, full=True) if l["id"] == run_id]
+    if not lanes:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    return {"run": lanes[0], "now": now.isoformat()}
 
 
 # ---------------------------------------------------------------------------
@@ -685,6 +750,10 @@ async def agent_service_callback(body: dict, request: Request):
 
     final_status = "done" if status == "done" else "failed"
     if db_run_id:
+        # Follow-up runs started from this callback (monitor → research, product
+        # extraction, contact extraction) record this run as their parent. The
+        # request has its own context, so this ends with the request.
+        run_lineage.set_current(db_run_id)
         # Merge, don't replace: preserve fire-time fields the later callbacks need
         # (requested_products for product research, _pi_brain/_pi_model for match).
         await db_module.update_agent_run(
@@ -741,6 +810,7 @@ async def agent_service_callback(body: dict, request: Request):
                 child_run_id = await db_module.create_agent_run(
                     org_id=org_id, agent_type="research",
                     task=f"Research: {client_name}", trigger_type=child_trigger,
+                    subject=client_name,
                 )
                 if child_trigger == autonomy.TRIGGER:
                     await autonomy.mark_client_acted(org_id, client_name)
@@ -891,11 +961,34 @@ async def internal_trigger_run(body: dict, request: Request):
     if not task:
         task = _default_task(agent_type, subject)
 
+    # The calling run, for the timeline: Pi sends its own (agent-service) run id;
+    # map it to the server's row of the same org. create_agent_run re-checks the org.
+    parent_run_id: Optional[int] = None
+    try:
+        parent_svc = int(body.get("parent_service_run_id") or 0) or None
+    except (TypeError, ValueError):
+        parent_svc = None
+    if parent_svc and db_module._pool:
+        try:
+            async with db_module._pool.acquire() as conn:
+                parent_run_id = await conn.fetchval(
+                    """SELECT id FROM agent_runs
+                       WHERE org_id = $1 AND trigger_type <> 'external_service'
+                         AND output->>'service_run_id' = $2
+                       ORDER BY id DESC LIMIT 1""",
+                    org_id, str(parent_svc),
+                ) or await conn.fetchval(
+                    "SELECT id FROM agent_runs WHERE org_id = $1 AND id = $2", org_id, parent_svc)
+        except Exception as exc:
+            logger.debug("internal_trigger_run: parent lookup failed: %s", exc)
+
     db_run_id = await db_module.create_agent_run(
         org_id=org_id,
         agent_type=agent_type,
         task=task[:500],
         trigger_type="agent",
+        subject=subject,
+        parent_run_id=parent_run_id,
     )
 
     try:
@@ -1293,10 +1386,12 @@ async def fire_match_from_knowledge(
     triggered_by: Optional[int] = None,
     pi_brain: Optional[str] = None,
     pi_model: Optional[str] = None,
+    merge_run_ids: Optional[list] = None,
 ) -> Optional[dict]:
     """Write the product-client match from the client's stored documents — one
     model call, no web research. Returns None when nothing is on file yet (the
-    caller decides whether to research first)."""
+    caller decides whether to research first). merge_run_ids: the runs whose
+    reports this match is built from (shown as a merge on the Agents timeline)."""
     client = await db_module.get_client(org_id, client_name)
     if not client:
         return None
@@ -1317,6 +1412,8 @@ async def fire_match_from_knowledge(
             task=f"Match: {client_name}",
             trigger_type=trigger_type,
             triggered_by=triggered_by,
+            subject=client_name,
+            merge_run_ids=merge_run_ids,
         )
         payload = {
             "task": task,
@@ -1581,6 +1678,14 @@ async def _brief_then_match(org_id: int, client_name: str) -> None:
     finally:
         _brief_match_waiting.discard(key)
 
+    # The match is a merge of the summary and news runs, not a child of whichever
+    # finished first: record both as its inputs instead of a parent.
+    run_lineage.set_current(None)
+    try:
+        merge_ids = await _client_recent_report_runs(org_id, client_name)
+    except Exception:
+        merge_ids = []
+
     client = await db_module.get_client(org_id, client_name)
     if not client:
         return
@@ -1609,10 +1714,27 @@ async def _brief_then_match(org_id: int, client_name: str) -> None:
         await _scan_client_jobs(org_id, client)
     except Exception as exc:
         logger.warning("_brief_then_match: jobs scan failed for '%s': %s", client_name, exc)
-    await _maybe_match_from_knowledge(org_id, client_name)
+    await _maybe_match_from_knowledge(org_id, client_name, merge_run_ids=merge_ids)
 
 
-async def _maybe_match_from_knowledge(org_id: int, client_name: str) -> None:
+async def _client_recent_report_runs(org_id: int, client_name: str) -> list[int]:
+    """The latest finished summary and news run of a client (last 3 hours)."""
+    async with db_module._pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""SELECT DISTINCT ON (r.agent_type) r.id FROM agent_runs r
+                WHERE r.org_id = $1 AND r.agent_type IN ('research', 'osint')
+                  AND r.status IN ('done', 'failed')
+                  AND r.created_at > NOW() - INTERVAL '3 hours'
+                  AND (r.subject ILIKE $3 OR r.task ILIKE $2 OR r.output->>'subject' ILIKE $3)
+                  AND {db_module._NOT_MIRROR_RUN}
+                ORDER BY r.agent_type, r.created_at DESC""",
+            org_id, f"%{client_name}%", client_name,
+        )
+    return [int(r["id"]) for r in rows]
+
+
+async def _maybe_match_from_knowledge(org_id: int, client_name: str,
+                                      merge_run_ids: Optional[list] = None) -> None:
     """Auto-mode: after the client's research, match the seller's products against
     what is on file — unless there are no products, a match is already being
     written, or the last report is less than a week old."""
@@ -1641,7 +1763,7 @@ async def _maybe_match_from_knowledge(org_id: int, client_name: str) -> None:
         if await _client_runs_active(org_id, client_name, ("match_synthesis", "pain_point_research")):
             logger.debug("match: skipping %s — already running", client_name)
             return
-        await fire_match_from_knowledge(org_id, client_name)
+        await fire_match_from_knowledge(org_id, client_name, merge_run_ids=merge_run_ids)
     except Exception as exc:
         logger.error("_maybe_match_from_knowledge failed: %s", exc, exc_info=True)
 
